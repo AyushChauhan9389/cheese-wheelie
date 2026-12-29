@@ -57,8 +57,8 @@ pub fn ground_at(level: &Level, x: f64, z: f64, below: f64, solid: bool, t: f64,
         id += 1;
         if (x - o.pos[0]).hypot(z - o.pos[2]) < o.r + W * 0.6 { put(Ground { y: o.pos[1] + o.h / 2.0, id, mat: Mat::Wood, thick: o.h, omega: 0.0, cx: 0.0, cz: 0.0, slide: [0.0; 2] }, if (o.barrel || level.solid_posts) && o.pos[1] - o.h / 2.0 < below { f64::INFINITY } else { below }) } // solid however tall it is, as long as it starts low enough to meet the wheel
     }
-    for b in level.blocks.iter().filter(|b| solid && b.wall == 0.0) {
-        id += 1; let (s, c) = b.heading.sin_cos(); let (dx, dz) = (x - b.x, z - b.z); let (f, r) = (dx * s - dz * c, dx * c + dz * s);
+    for b in level.blocks.iter().chain(&level.solids).filter(|b| solid && b.wall == 0.0) {
+        id += 1; let (dx, dz) = (x - b.x, z - b.z); if dx.abs().max(dz.abs()) > b.along + b.across + 0.5 { continue } let (s, c) = b.heading.sin_cos(); let (f, r) = (dx * s - dz * c, dx * c + dz * s);
         if f.abs() < b.along + W * 0.6 && r.abs() < b.across + W * 0.6 { put(Ground { y: b.base + b.rise * f + b.h, id, mat: Mat::Wood, thick: b.h, omega: 0.0, cx: 0.0, cz: 0.0, slide: [0.0; 2] }, f64::INFINITY) }
     }
     best
@@ -215,11 +215,15 @@ impl Ride {
             }
         }
         // ---- padded side walls ----
-        for b in level.blocks.iter().filter(|b| b.wall != 0.0) {
-            let (s, c) = b.heading.sin_cos(); let (dx, dz) = (self.x - b.x, self.z - b.z); let (f, r) = (dx * s - dz * c, dx * c + dz * s); let near = b.across + 0.2;
+        for b in level.blocks.iter().chain(&level.solids).filter(|b| b.wall != 0.0) {
+            let (dx, dz) = (self.x - b.x, self.z - b.z); if dx.abs().max(dz.abs()) > b.along + 1.0 { continue } let (s, c) = b.heading.sin_cos(); let (f, r) = (dx * s - dz * c, dx * c + dz * s); let near = b.across + 0.2;
             if f.abs() > b.along || r.abs() > near + 0.4 || r * b.wall > near || self.y > b.base + b.rise * f + b.h || self.y < b.base + b.rise * f - 1.0 { continue }
-            let push = b.wall * near - r; self.x += c * push; self.z += s * push; let e = self.heading - b.heading; let e = e.sin().atan2(e.cos()); let e = if e.abs() > PI / 2.0 { e - sign(e) * PI } else { e }; let out = self.wx * c + self.wz * s;
+            let push = (b.wall * near - r).clamp(-0.06, 0.06); self.x += c * push; self.z += s * push; let e = self.heading - b.heading; let e = e.sin().atan2(e.cos()); let e = if e.abs() > PI / 2.0 { e - sign(e) * PI } else { e }; let out = self.wx * c + self.wz * s;
             if out * b.wall < 0.0 { self.heading -= e * 1.25; let hit = out.abs(); self.wx -= c * out * 1.3; self.wz -= s * out * 1.3; self.v *= 1.0 - (hit * 0.10).min(0.4); self.lean_rate += b.wall * sign(c * rx + s * rz) * (0.35 + hit * 0.35).min(1.5); if hit > 0.6 { self.events.push(Event::Bump) } }
+        }
+        // ---- the rider against tall posts ----
+        for o in level.posts.iter().filter(|o| level.solid_posts && !o.barrel && o.h > 1.2) {
+            let k = 1.5; let (y, half) = (self.y + self.lean.cos() * k, o.h / 2.0); if (y - o.pos[1]).abs() < half && (self.x + rx * self.lean.sin() * k - o.pos[0]).hypot(self.z + rz * self.lean.sin() * k - o.pos[2]) < o.r + 0.15 { self.lean_rate *= -0.5; self.wx *= -0.2; self.wz *= -0.2; return self.fail(Crash::Bonk) }
         }
         // ---- bumpers ----
         for b in &level.bumpers {

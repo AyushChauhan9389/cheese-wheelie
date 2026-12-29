@@ -47,7 +47,8 @@ enum Node { World, Fixed(Mat4), Wheel, Mouse, Disc(usize), Gantry(usize), Swing(
     Moving(usize), /// the running top of a conveyor
     Belt(usize), Sweeper(usize), Fan(usize), Blades(usize), Balloon(usize), Carriage(usize), Gun(usize), Blob(usize), Puddle(usize), /// a side pusher's belt
     Pusher(usize), /// a big gun above a slope, and one of the balls it has sent rolling
-    Big(usize), Ball(usize, usize) }
+    Big(usize), Ball(usize, usize), /// the ground below a big gun's muzzle, turning with the gun, and the ball waiting in the barrel
+    Turret(usize), Load(usize) }
 /// Where copies of a mesh stand. All but the first depend on the course.
 enum Where { At(Vec<Node>), Lanterns, Logs(fn(usize) -> Node), Finish(Vec<Mat4>) }
 /// The drawing order, which stays the same for every course.
@@ -71,8 +72,8 @@ impl Course {
         let tilt = |x: f64, y: f64, z: f64, h: f64, rise: f64| Node::Fixed(heading(x, y, z, h) * Mat4::from_rotation_x(rise.atan() as f32)); let paint = level.look.paint;
         add(gadgets::bumper(), level.bumpers.iter().map(|b| Node::Fixed(heading(b.x, b.top, b.z, b.x))).collect());
         for b in &level.blocks { add(gadgets::block_of(b.along, b.across, b.h, b.wall != 0.0, paint), vec![tilt(b.x, b.base, b.z, b.heading, b.rise)]) }
-        add(gadgets::cannon()[1].iter().map(|(k, g)| (*k, g.clone())).collect(), (0..level.rollers.len()).map(Node::Big).collect()); add(gadgets::ball(), (0..level.rollers.len()).flat_map(|i| (0..VOLLEY).map(move |k| Node::Ball(i, k))).collect());
-        for q in &level.rollers { let [a, side, y] = q.muzzle; let (s, c) = q.heading.sin_cos(); add(gadgets::stand(y, (side == 0.0).then_some(9.4), paint), vec![Node::Fixed(heading(q.x + s * a + c * side, q.top, q.z - c * a + s * side, q.heading))]) }
+        add(gadgets::cannon()[1].iter().map(|(k, g)| (*k, g.clone())).collect(), (0..level.rollers.len()).map(Node::Big).collect()); add(gadgets::ball(), (0..level.rollers.len()).flat_map(|i| (0..VOLLEY).map(move |k| Node::Ball(i, k)).chain([Node::Load(i)])).collect());
+        for (i, q) in level.rollers.iter().enumerate() { let [a, side, y] = q.muzzle; let (s, c) = q.heading.sin_cos(); add(gadgets::cradle(y), vec![Node::Turret(i)]); add(gadgets::stand(y, q.arch, paint), vec![Node::Fixed(heading(q.x + s * a + c * side, q.top, q.z - c * a + s * side, q.heading))]) }
         for (i, p) in level.puddles.iter().enumerate() { add(gadgets::puddle(p.r), vec![Node::Puddle(i)]) }
         for (i, q) in level.sweepers.iter().enumerate() { add(gadgets::sweeper(q.length), vec![Node::Sweeper(i)]) }
         let [body, blades] = gadgets::fan(); add(body, (0..level.fans.len()).map(Node::Fan).collect()); add(blades, (0..level.fans.len()).map(Node::Blades).collect());
@@ -81,6 +82,8 @@ impl Course {
     }
 }
 fn heading(x: f64, y: f64, z: f64, h: f64) -> Mat4 { Mat4::from_translation(Vec3::new(x as f32, y as f32, z as f32)) * Mat4::from_rotation_y(-h as f32) }
+/// How deep in the barrel the next ball sits, from 1 down to almost out, during the last second before the shot.
+fn loaded(age: f64, period: f64) -> Option<f32> { let k = ((age - period + 0.9) / 0.5).min(1.0); (k > 0.0).then(|| 1.0 - 0.85 * (k * k * (3.0 - 2.0 * k)) as f32) }
 impl Node {
     fn matrix(self, l: &Level, f: &Frame) -> Mat4 { let pend = |i: usize| &l.pendulums[i]; match self {
         Node::World => Mat4::IDENTITY, Node::Fixed(m) => m, Node::Wheel => f.wheel, Node::Mouse => f.mouse,
@@ -93,9 +96,11 @@ impl Node {
         Node::Pusher(i) => { let s = &l.surfaces[i]; let Kind::Box { heading: h, top, .. } = s.kind else { return Mat4::IDENTITY }; let w = s.width / 2.0 - 0.18; heading(s.x - h.cos() * w, top, s.z - h.sin() * w, h + std::f64::consts::FRAC_PI_2) }
         Node::Carriage(i) => { let q = &l.cannons[i]; heading(q.x, q.top, q.z, q.heading) }
         Node::Gun(i) => Node::Carriage(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.34 * (-(l.cannons[i].age(f.time as f64)) * 5.0).exp() as f32)),
-        Node::Big(i) => { let q = &l.rollers[i]; let [a, side, y] = q.muzzle; let (s, c) = q.heading.sin_cos(); let kick = 0.55 * (-q.shot(f.time as f64, 0).0 * 4.5).exp(); heading(q.x + s * a + c * side, q.top + y, q.z - c * a + s * side, q.heading) * Mat4::from_rotation_x(-0.10) * Mat4::from_scale(Vec3::splat(1.85)) * Mat4::from_translation(Vec3::new(0.0, -MUZZLE as f32, kick as f32)) }
+        Node::Turret(i) => { let q = &l.rollers[i]; let [a, side, _] = q.muzzle; let a = a - PIVOT; let (s, c) = q.heading.sin_cos(); heading(q.x + s * a + c * side, q.top, q.z - c * a + s * side, q.heading + q.aim(f.time as f64)) * Mat4::from_translation(Vec3::Z * -PIVOT as f32) }
+        Node::Load(i) => { let q = &l.rollers[i]; let Some(back) = loaded(q.shot(f.time as f64, 0).0, q.period) else { return Mat4::from_translation(Vec3::Y * -900.0) }; Node::Turret(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, (q.muzzle[2] - back as f64 * 0.1) as f32, back * 1.1)) }
+        Node::Big(i) => { let q = &l.rollers[i]; let y = q.muzzle[2]; let kick = 0.55 * (-q.shot(f.time as f64, 0).0 * 4.5).exp(); Node::Turret(i).matrix(l, f) * Mat4::from_translation(Vec3::Y * y as f32) * Mat4::from_rotation_x(-0.10) * Mat4::from_scale(Vec3::splat(1.85)) * Mat4::from_translation(Vec3::new(0.0, -MUZZLE as f32, kick as f32)) }
         Node::Ball(i, k) => { let q = &l.rollers[i]; let Some(([x, y, z], d)) = q.ball(l, f.time as f64, k) else { return Mat4::from_translation(Vec3::Y * -900.0) }; heading(x, y, z, q.heading) * Mat4::from_rotation_x(-(d / BALL_R) as f32) }
-        Node::Blob(i) => { let q = &l.cannons[i]; let Some([x, y, z]) = q.blob(f.time as f64) else { return Mat4::from_translation(Vec3::Y * -900.0) }; let wob = (f.time * 26.0).sin() * 0.10; heading(x, y, z, q.heading) * Mat4::from_rotation_x(-f.time * 5.0) * Mat4::from_scale(Vec3::new(1.0 - wob, 1.0 + wob, 1.12)) }
+        Node::Blob(i) => { let q = &l.cannons[i]; let Some([x, y, z]) = q.blob(f.time as f64) else { return loaded(q.age(f.time as f64), q.period).map_or(Mat4::from_translation(Vec3::Y * -900.0), |b| Node::Gun(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, MUZZLE as f32 - b * 0.06, b * 0.6)) * Mat4::from_scale(Vec3::splat(0.84))) }; let wob = (f.time * 26.0).sin() * 0.10; heading(x, y, z, q.heading) * Mat4::from_rotation_x(-f.time * 5.0) * Mat4::from_scale(Vec3::new(1.0 - wob, 1.0 + wob, 1.12)) }
         Node::Puddle(i) => { let p = &l.puddles[i]; let hit = l.cannons.get(i).map_or(9.0, |q| q.age(f.time as f64) - q.reach / q.speed); let k = if hit > 0.0 { 1.0 + 0.16 * ((-hit * 4.0).exp() * (hit * 22.0).cos()) as f32 } else { 1.0 }; heading(p.x, p.top, p.z, p.x * 3.0) * Mat4::from_scale(Vec3::new(k, 1.0, k)) }
         Node::Moving(i) => { let s = &l.surfaces[i]; let [x, z] = s.offset(f.time as f64); let Motion::Crumble { hold } = s.motion else { return Mat4::from_translation(Vec3::new(x as f32, 0.0, z as f32)) };
             let t = f.touched.get(i).copied().unwrap_or(-1.0); if t < 0.0 { return Mat4::IDENTITY } let hold = hold as f32; let shake = (t / hold).min(1.0) * 0.022; let fall = (t - hold).max(0.0); let mid = Vec3::new(s.x as f32, 0.0, s.z as f32); let tilt = fall * if i % 2 == 0 { 0.7 } else { -0.55 };

@@ -110,6 +110,17 @@ pub fn posts(surfaces: &[Surface]) -> Vec<Pole> {
     out
 }
 
+/// The ropes between railing posts, as low walls that keep the wheel on its deck.
+pub fn ropes(surfaces: &[Surface]) -> Vec<Block> {
+    let mut out = vec![];
+    for s in surfaces {
+        let Kind::Box { length, heading, top } = s.kind else { continue }; let (sn, cs) = heading.sin_cos(); let at = |p: &[f64; 2]| { let along = -p[1] - length / 2.0; [s.x + sn * along + cs * p[0], s.z - cs * along + sn * p[0]] };
+        for run in railing(s).0 { for w in run.windows(2) { let ([ax, az], [bx, bz]) = (at(&w[0]), at(&w[1])); let (x, z, h) = ((ax + bx) / 2.0, (az + bz) / 2.0, (bx - ax).atan2(az - bz));
+            out.push(Block { x, z, heading: h, along: (bx - ax).hypot(bz - az) / 2.0, across: 0.03, base: top, rise: 0.0, h: 0.76, wall: ((s.x - x) * h.cos() + (s.z - z) * h.sin()).signum() }) } }
+    }
+    out
+}
+
 pub fn build(level: &Level) -> Decks {
     let mut out = Decks { chunks: vec![], lanterns: vec![] };
     for (ci, s) in level.surfaces.iter().enumerate() {

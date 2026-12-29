@@ -115,19 +115,29 @@ pub struct Block { pub x: f64, pub z: f64, pub heading: f64, pub along: f64, pub
 /// Sends cheese balls rolling over a slope. Distances run from the slope's edge at (`x`, `z`) along `heading`; lanes are offsets to the right.
 #[derive(Clone, Debug)]
 pub struct Roller { pub x: f64, pub z: f64, pub heading: f64, /// where the muzzle is: along, to the right, and height above the slope's edge
-    pub muzzle: [f64; 3], pub top: f64, pub speed: f64, pub gain: f64, pub period: f64, pub phase: f64, /// offset, and how far a ball gets in that lane
-    pub lanes: Vec<[f64; 2]>, pub salt: u32 }
+    pub muzzle: [f64; 3], pub top: f64, pub speed: f64, pub gain: f64, pub period: f64, pub phase: f64, /// offset, and how far a ball gets in that lane; from left to right
+    pub lanes: Vec<[f64; 2]>, /// how many guns take turns over the lanes, and which of them this is
+    pub guns: i64, pub order: i64, /// how far apart the legs of the arch it stands on are; None on a pedestal beside the slope
+    pub arch: Option<f64> }
 pub const BALL_R: f64 = 0.46;
 /// How many balls of one cannon can be on their way at once.
 pub const VOLLEY: usize = 4;
+/// A big gun turns about a point this far behind its muzzle.
+pub const PIVOT: f64 = 1.5;
 impl Roller {
     /// Seconds since the shot `back` shots ago (0 is the latest), and its number.
     pub fn shot(&self, t: f64, back: usize) -> (f64, i64) { let k = (t + self.phase) / self.period; let n = k.floor() - back as f64; ((k - n) * self.period, n as i64) }
+    /// The lane of a shot. The guns of a slope sweep it together, always in the same order.
+    fn lane(&self, shot: i64) -> [f64; 2] { self.lanes[(shot * self.guns + self.order).rem_euclid(self.lanes.len() as i64) as usize] }
+    /// How far a gun turns to the right for a shot.
+    fn turn(&self, shot: i64) -> f64 { ((self.lane(shot)[0] - self.muzzle[1]) * 0.06).clamp(-0.3, 0.3) }
+    /// Where it points now: soon after a shot it swings round to the next lane.
+    pub fn aim(&self, t: f64) -> f64 { let (age, n) = self.shot(t, 0); let k = ((age - 0.3) / 0.6).clamp(0.0, 1.0); let k = k * k * (3.0 - 2.0 * k); self.turn(n) * (1.0 - k) + self.turn(n + 1) * k }
     /// Seen from above: x, z, how far it has rolled, and how much of its flight from the muzzle is over.
     pub fn track(&self, t: f64, back: usize) -> Option<[f64; 4]> {
-        let (age, n) = self.shot(t, back); let h = (n as u32 ^ self.salt).wrapping_mul(0x9E37_79B1); let [q, reach] = self.lanes[(h >> 16) as usize % self.lanes.len()];
+        let (age, n) = self.shot(t, back); let [q, reach] = self.lane(n); let (ts, tc) = self.turn(n).sin_cos(); let mouth = [self.muzzle[0] - PIVOT * (1.0 - tc), self.muzzle[1] + PIVOT * ts];
         let d = self.speed * age + self.gain * age * age / 2.0; if d > reach { return None }
-        let k = (age / 0.75).min(1.0); let ease = k * k * (3.0 - 2.0 * k); let (s, c) = self.heading.sin_cos(); let along = self.muzzle[0] * (1.0 - ease) + d; let side = self.muzzle[1] + (q - self.muzzle[1]) * ease;
+        let k = (age / 0.75).min(1.0); let ease = k * k * (3.0 - 2.0 * k); let (s, c) = self.heading.sin_cos(); let along = mouth[0] * (1.0 - ease) + d; let side = mouth[1] + (q - mouth[1]) * ease;
         Some([self.x + s * along + c * side, self.z - c * along + s * side, d, k])
     }
     /// Where that ball is and how far it has rolled.
@@ -158,7 +168,8 @@ impl Pendulum {
 pub struct Spot { pub x: f64, pub y: f64, pub z: f64, pub heading: f64 }
 
 #[derive(Default)]
-pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, pub rollers: Vec<Roller>, pub cannons: Vec<Cannon>, pub puddles: Vec<Puddle>, pub balloons: Vec<Balloon>, pub look: Look, pub checkpoints: Vec<Spot>, pub finish: Spot, /// Everything upright that the wheel can hit: railing and lantern posts, worked out from the surfaces, then barrels.
+pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, /// solid things that are drawn as part of something else: ropes (as side walls), fans and gun platforms
+    pub solids: Vec<Block>, pub rollers: Vec<Roller>, pub cannons: Vec<Cannon>, pub puddles: Vec<Puddle>, pub balloons: Vec<Balloon>, pub look: Look, pub checkpoints: Vec<Spot>, pub finish: Spot, /// Everything upright that the wheel can hit: railing and lantern posts, worked out from the surfaces, then barrels.
     pub posts: Vec<Pole>, /// the original course lets the wheel through railing posts, and its rides depend on it
     pub solid_posts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
     pub route: Vec<Step> }
@@ -258,15 +269,28 @@ impl Cursor {
     pub fn motion(&mut self, m: Motion) { self.l.surfaces.last_mut().expect("a deck was just laid").motion = m }
     pub fn style(&mut self, s: Style) { self.l.surfaces.last_mut().expect("a deck was just laid").style = s }
     pub fn rail(&mut self, r: Rail) { self.l.surfaces.last_mut().expect("a deck was just laid").rail = r }
-    pub fn done(mut self) -> Level { let barrels = std::mem::replace(&mut self.l.posts, crate::decks::posts(&self.l.surfaces)); self.l.posts.extend(barrels); self.l }
+    pub fn done(mut self) -> Level { let barrels = std::mem::replace(&mut self.l.posts, crate::decks::posts(&self.l.surfaces)); self.l.posts.extend(barrels); if self.l.solid_posts { solidify(&mut self.l) } self.l }
+}
+
+/// Makes everything that looks solid solid, besides railing posts and barrels.
+fn solidify(l: &mut Level) {
+    let mut post = |x: f64, z: f64, r: f64, low: f64, high: f64| l.posts.push(Pole { pos: [x, (low + high) / 2.0, z], r, h: high - low, barrel: false });
+    let f = l.finish; for q in [-1.0, 1.0] { let q = q * crate::props::GATE_X; post(f.x + f.heading.cos() * q, f.z + f.heading.sin() * q, 0.11, f.y, f.y + crate::props::GATE_H) }
+    for p in &l.pendulums { for q in [-3.42, 3.42] { post(p.x + p.heading.cos() * q, p.z + p.heading.sin() * q, 0.11, p.pivot_y - 7.6, p.pivot_y + 0.3) } }
+    for q in &l.rollers { let (s, c) = q.heading.sin_cos(); let [a, side, up] = q.muzzle; let a = a - PIVOT; let mut at = |side: f64, r: f64, low: f64, high: f64| post(q.x + s * a + c * side, q.z - c * a + s * side, r, q.top + low, q.top + high);
+        if let Some(w) = q.arch { for e in [-w / 2.0, w / 2.0] { at(e, 0.3, -0.6, up - 0.95) } } else { at(side, 1.17, -1.6, up + 0.6) } }
+    l.solids = crate::decks::ropes(&l.surfaces); let solid = |x: f64, z: f64, heading: f64, along: f64, across: f64, base: f64, h: f64| Block { x, z, heading, along, across, base, rise: 0.0, h, wall: 0.0 };
+    l.solids.extend(l.fans.iter().map(|f| solid(f.x - f.heading.sin() * f.back, f.z + f.heading.cos() * f.back, f.heading, 0.22, 1.1, f.top, 2.25)));
+    l.solids.extend(l.cannons.iter().map(|q| solid(q.x - q.heading.sin() * 0.8, q.z + q.heading.cos() * 0.8, q.heading, 1.15, 1.2, q.top, 1.1)));
 }
 
 /// The original hand-made course.
-pub static CLASSIC: LazyLock<Arc<Level>> = LazyLock::new(|| Arc::new(classic()));
-fn classic() -> Level {
+pub static CLASSIC: LazyLock<Arc<Level>> = LazyLock::new(|| Arc::new(classic(true)));
+/// Not `solid`: as in the web game, where posts could be ridden through.
+pub fn classic(solid: bool) -> Level {
     use Mat::*;
     let plates = |across, along, chequered| Style::Plates { across, along, chequered };
-    let mut c = Cursor::new();
+    let mut c = Cursor::new(); c.l.solid_posts = solid;
     c.wood("deck1", 14.0, 8.0, 0.0); c.rail(Rail::Start); c.go(1.2);
     c.wood("deck2", 4.5, 6.5, 0.15); c.go(1.5);
     c.metal("deck3", 4.0, 5.0, 0.35); c.style(plates(3, 2, true)); c.go(1.5);

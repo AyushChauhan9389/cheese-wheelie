@@ -5,7 +5,8 @@ fn v(p: DVec3) -> Vector { Vector::new(p.x as f32, p.y as f32, p.z as f32) }
 fn pose(p: DVec3, q: DQuat) -> Pose { let q = q.as_quat(); Pose::from_parts(v(p), Rotation::from_xyzw(q.x, q.y, q.z, q.w)) }
 fn world(b: &RigidBody) -> DAffine3 { let (t, q) = (b.translation(), b.rotation()); DAffine3::from_rotation_translation(DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize(), DVec3::new(t.x as f64, t.y as f64, t.z as f64)) }
 pub struct Tumble { bodies: RigidBodySet, colliders: ColliderSet, pipeline: PhysicsPipeline, params: IntegrationParameters, islands: IslandManager, broad: BroadPhaseBvh, narrow: NarrowPhase, joints: ImpulseJointSet, multi: MultibodyJointSet, soft: SoftBodySet, ccd: CCDSolver, live: Option<(RigidBodyHandle, RigidBodyHandle)>, acc: f64, /// sliding and falling decks: surface, collider, resting place
-    moving: Vec<(usize, ColliderHandle, Vector)> }
+    moving: Vec<(usize, ColliderHandle, Vector)>, /// turning beams, by sweeper
+    beams: Vec<ColliderHandle> }
 pub struct Moved { pub wheel: DAffine3, /// origin between the feet
     pub mouse: DAffine3, pub centre: DVec3, /// hardest knock the wheel took this frame
     pub hit: f64 }
@@ -22,7 +23,10 @@ impl Tumble {
         }
         for s in &level.turntables { add(ColliderBuilder::cylinder(TURNTABLE_THICK as f32 / 2.0, s.radius as f32), DVec3::new(s.x, s.top - TURNTABLE_THICK / 2.0, s.z), DQuat::IDENTITY, 0.8, 0.15); }
         for o in &level.posts { add(ColliderBuilder::cylinder(o.h as f32 / 2.0, o.r as f32), DVec3::from(o.pos), DQuat::IDENTITY, 0.8, 0.15); }
-        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving }
+        for b in level.blocks.iter().chain(&level.solids) { let tilt = b.rise.atan(); let up = DVec3::Y * (b.h / 2.0); add(cuboid(b.across, b.h / 2.0, b.along / tilt.cos()), DVec3::new(b.x, b.base, b.z) + up, DQuat::from_rotation_y(-b.heading) * DQuat::from_rotation_x(tilt), 0.6, 0.3); }
+        for b in &level.bumpers { add(ColliderBuilder::cylinder(BUMPER_H as f32 / 2.0, BUMPER_R as f32), DVec3::new(b.x, b.top + BUMPER_H / 2.0, b.z), DQuat::IDENTITY, 0.5, 0.8); }
+        let beams = level.sweepers.iter().map(|q| add(cuboid(q.length / 2.0, SWEEP_R, SWEEP_R), DVec3::new(q.x, q.top + SWEEP_H, q.z), DQuat::IDENTITY, 0.5, 0.3)).collect();
+        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving, beams }
     }
     pub fn start(&mut self, r: &Ride, wheel: DAffine3, mouse: DAffine3) {
         self.stop(); self.acc = 0.0; let f = DVec3::new(r.heading.sin(), 0.0, -r.heading.cos()); let rt = DVec3::new(-f.z, 0.0, f.x); let lean = [r.lean, r.lean_rate, 1.0].into_iter().find(|v| *v != 0.0).unwrap_or(1.0); let side = sign(lean);
@@ -37,6 +41,7 @@ impl Tumble {
     pub fn step(&mut self, dt: f64, r: &Ride) -> Option<Moved> {
         let (w, m) = self.live?;
         for &(i, c, p) in &self.moving { let s = &r.level.surfaces[i]; let [x, z] = s.offset(r.t); let gone = matches!(s.motion, Motion::Crumble { hold } if r.t > r.touched[i] + hold) || s.flip_age(r.t).is_some_and(|a| a < FLIP_TURN); self.colliders[c].set_translation(p + Vector::new(x as f32, if gone { -60.0 } else { 0.0 }, z as f32)) }
+        for (q, c) in r.level.sweepers.iter().zip(&self.beams) { let (s, co) = q.angle(r.t).sin_cos(); let l = q.length / 2.0; self.colliders[*c].set_position(pose(DVec3::new(q.x + co * l, q.top + SWEEP_H, q.z + s * l), DQuat::from_rotation_y(-q.angle(r.t)))) }
         self.acc = (self.acc + dt).min(0.1); let mut hit = 0f64;
         while self.acc >= 1.0 / 120.0 { let v0 = self.bodies[w].linvel(); self.pipeline.step(Vector::new(0.0, -15.0, 0.0), &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders, &mut self.joints, &mut self.multi, &mut self.soft, &mut self.ccd, &(), &());
             let d = self.bodies[w].linvel() - v0; hit = hit.max((d + Vector::new(0.0, 0.125, 0.0)).length() as f64); self.acc -= 1.0 / 120.0 }
@@ -55,4 +60,13 @@ impl Tumble {
     }
     #[test] fn a_sliding_deck_holds_the_wheel() { let (drop, _) = wipe_out("slider", 0.0); assert!(drop < 0.1, "fell {drop}") }
     #[test] fn a_deck_that_gave_way_does_not() { let (drop, _) = wipe_out("cracked", 5.0); assert!(drop > 3.0, "only fell {drop}"); let (drop, _) = wipe_out("cracked", -1000.0); assert!(drop < 0.1, "fell {drop} through a whole deck") }
+    /// Throws the wheel at something on an open deck and says how far along it got.
+    fn throw(put: impl Fn(&mut Level)) -> f64 {
+        let mut l = Level { surfaces: vec![Surface { id: "test", motion: Motion::Still, style: Style::Boards, rail: Rail::None, mat: Mat::Wood, x: 0.0, z: -20.0, width: 8.0, thick: 0.5, kind: Kind::Box { length: 44.0, heading: 0.0, top: 0.0 } }], checkpoints: vec![Spot::default()], ..Default::default() }; put(&mut l); let level = std::sync::Arc::new(l);
+        let mut r = Ride::new(level.clone()); r.v = 6.0; r.wz = -6.0; let mut t = Tumble::new(&level); t.start(&r, DAffine3::from_translation(DVec3::Y * WHEEL_R), DAffine3::from_translation(DVec3::Y * WHEEL_R * 2.0)); let mut end = 0.0; for _ in 0..150 { r.t += 1.0 / 120.0; end = t.step(1.0 / 120.0, &r).unwrap().wheel.translation.z } -end
+    }
+    #[test] fn nothing_solid_is_tumbled_through() {
+        let block = |wall: f64| Block { x: 0.0, z: -3.0, heading: 0.0, along: 0.5, across: 1.5, base: 0.0, rise: 0.0, h: 0.95, wall }; let free = throw(|_| {}); assert!(free > 5.0, "only rolled {free}");
+        for (name, far) in [("block", throw(|l| l.blocks.push(block(0.0)))), ("wall", throw(|l| l.blocks.push(block(1.0)))), ("fan", throw(|l| l.solids.push(block(0.0)))), ("bumper", throw(|l| l.bumpers.push(Bumper { x: 0.0, z: -3.0, top: 0.0 }))), ("beam", throw(|l| l.sweepers.push(Sweeper { x: -2.0, z: -3.0, top: 0.0, length: 4.0, omega: 0.0, phase: 0.0 })))] { assert!(far < 3.0, "went through a {name}, to {far:.1}") }
+    }
 }

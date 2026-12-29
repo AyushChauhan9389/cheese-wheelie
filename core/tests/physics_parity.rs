@@ -6,9 +6,9 @@ struct Run { cp: usize, steps: Vec<[f64; 12]>, events: Vec<String> }
 #[test]
 fn matches_the_web_game() {
     let runs: Vec<Run> = serde_json::from_str(include_str!("data/physics.json")).unwrap();
-    let mut worst = 0.0f64;
+    let mut worst = 0.0f64; let course = std::sync::Arc::new(classic(false));
     for (n, run) in runs.iter().enumerate() {
-        let mut r = Ride::new(CLASSIC.clone()); r.reset(CLASSIC.checkpoints[run.cp]);
+        let mut r = Ride::new(course.clone()); r.reset(course.checkpoints[run.cp]);
         for (i, s) in run.steps.iter().enumerate() {
             r.step(1.0 / 120.0, Input { lean: s[0], throttle: s[1], jump: s[2] == 1.0 });
             for (k, got) in [r.x, r.y, r.z, r.heading, r.v, r.vy, r.lean, r.lean_rate, r.roll].into_iter().enumerate() {

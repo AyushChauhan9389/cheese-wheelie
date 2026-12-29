@@ -192,7 +192,9 @@ fn lay(code: &MapCode, attempt: u32) -> Level {
         if let Some(q) = twist && q != Twist::Barrels && begin.1 == c.h && let Some(&mid) = c.l.route.get((begin.0 + c.l.route.len()) / 2) {
             let last = c.l.route[c.l.route.len() - 1].at; let half = ((last - c.l.route[begin.0].at) / 2.0).clamp(2.0, 3.6); let wide = c.l.route[begin.0..].iter().map(|s| s.half).fold(0.0, f64::max).min(4.0); let side = coin(&mut r); let heading = c.h + side * PI / 2.0; let phase = r.next();
             if q == Twist::Wind { c.l.fans.push(crate::level::Fan { x: mid.x, z: mid.z, top: begin.2, heading, half, back: wide + 1.5, force: at(&mut r, t.wind) * 0.8, period: 3.4 + r.next(), phase: phase * 2.0 * PI }) }
-            else { let (s, co) = heading.sin_cos(); let back = 4.6; let period = at(&mut r, t.reload); c.l.cannons.push(crate::level::Cannon { x: mid.x - s * back, z: mid.z + co * back, top: begin.2, heading, reach: back + wide * 0.6, speed: at(&mut r, t.shot), period, phase: period * phase }) }
+            else { let (s, co) = heading.sin_cos(); let back = 4.6;
+                let (f, g) = c.h.sin_cos(); let shut = |d: f64| c.l.posts.iter().any(|p| p.barrel && ((p.pos[0] - mid.x) * f - (p.pos[2] - mid.z) * g - d).abs() < 0.9); let d = [0.0, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0].into_iter().find(|d| !shut(*d)).unwrap_or(0.0); let mid = Step { x: mid.x + f * d, z: mid.z - g * d, ..mid }; // between two rows of barrels
+                let period = at(&mut r, t.reload); c.l.cannons.push(crate::level::Cannon { x: mid.x - s * back, z: mid.z + co * back, top: begin.2, heading, reach: back + wide * 0.6, speed: at(&mut r, t.shot), period, phase: period * phase }) }
             for s in &mut c.l.route[begin.0..] { s.half = s.half.max(wide + 2.5) }
         }
         // a place to catch your breath, and to start again from
@@ -224,7 +226,8 @@ fn slopes(code: &MapCode, attempt: u32, plan: Plan) -> Level {
         for k in 0..rows {
             let d = step * (k as f64 + 0.75) + 0.4; let ground = top + slope * d; let bumper = |c: &mut Cursor, i: i32| { let (x, z) = put(d, col(i)); c.l.bumpers.push(Bumper { x, z, top: ground }) }; let crate_ = |c: &mut Cursor, i: i32| { let (x, z) = put(d, col(i)); c.l.blocks.push(Block { x, z, heading: h, along: 0.5, across: wide * 0.10, base: ground, rise: slope, h: 0.95, wall: 0.0 }) };
             let odd = line % 2 != 0; let next: Vec<i32> = if k % 2 == 0 { bumper(&mut c, -1); bumper(&mut c, 1); if odd { vec![line - 1, line + 1] } else { vec![line] } }
-                else if r.next() < 0.6 { crate_(&mut c, 0); stops.push((0, d)); if r.next() < 0.4 { bumper(&mut c, -2); bumper(&mut c, 2) } vec![-1, 1] }
+                else if up && k == 3 { if r.next() < 0.6 { r.next(); } /* as below, so that codes keep their layout */ crate_(&mut c, -1); crate_(&mut c, 1); vec![line] } // close to the guns blocks stand between the lanes, so that no lane is safe
+                else if r.next() < 0.6 { crate_(&mut c, 0); stops.push((0, d)); r.next(); /* drawn so that codes keep their layout */ vec![-1, 1] }
                 else { crate_(&mut c, -2); crate_(&mut c, 2); stops.push((-2, d)); stops.push((2, d)); vec![-1, 0, 1] };
             let near = next.iter().map(|i| (i - line).abs()).min().unwrap_or(0); let next: Vec<i32> = next.into_iter().filter(|i| (i - line).abs() == near).collect(); line = next[pick(&mut r, next.len())]; knots.push((d, col(line)));
         }
@@ -233,7 +236,9 @@ fn slopes(code: &MapCode, attempt: u32, plan: Plan) -> Level {
         let guns = if up { n + 1 } else { 1 + (n > 1) as usize }; let speed = [4.6, 5.6, 6.6][d] + if up { 0.0 } else { 1.0 }; let period = [3.4, 2.7, 2.2][d] * (0.75 + 0.25 * guns as f64); let start = r.next();
         let (gx, gz, gh, gtop) = if up { (c.x, c.z, h + PI, top + rise) } else { (x0, z0, h, top) };
         let lanes: Vec<[f64; 2]> = [-2, 0, 2].map(|i| { let blocked = stops.iter().filter(|s| s.0 == i).map(|s| if up { length - s.1 } else { s.1 }).fold(length + 0.5, f64::min); [col(i) * if up { -1.0 } else { 1.0 }, blocked - 0.6] }).to_vec();
-        for g in 0..guns { let place = match (guns, g) { (1, _) | (3, 2) => 0.0, (_, 0) => -1.0, _ => 1.0 }; c.l.rollers.push(Roller { x: gx, z: gz, heading: gh, muzzle: [-0.8, place * (wide / 2.0 + 1.5), if place == 0.0 { 5.0 } else { 1.7 }], top: gtop, speed, gain: 0.9, period, phase: period * (start + g as f64 / guns as f64), lanes: lanes.clone(), salt: (r.next() * 1e9) as u32 }) }
+        let mut lanes = lanes; lanes.retain(|l| l[1] > length * 0.45); lanes.sort_by(|a, b| a[0].total_cmp(&b[0])); // no shots that burst right in front of the gun
+        let period = period.max(if up { [8.0, 7.5, 5.0] } else { [3.4, 2.7, 2.2] }[d] * guns as f64 / lanes.len() as f64); // always time to slip through between two balls in a lane
+        for g in 0..guns { r.next(); let place = if guns == 1 { 0.0 } else { g as f64 * 2.0 / (guns - 1) as f64 - 1.0 }; c.l.rollers.push(Roller { x: gx, z: gz, heading: gh, muzzle: [-0.8, place * (wide / 2.0 + 1.5), if place == 0.0 { 5.0 } else { 1.7 }], top: gtop, speed, gain: 0.9, period, phase: period * (start - g as f64 / guns as f64), lanes: lanes.clone(), guns: guns as i64, order: g as i64, arch: (place == 0.0).then_some(if guns == 1 { 9.4 } else { wide + 6.2 }) }) /* around the guns on both sides */ }
         top += rise;
         // a landing: somewhere to start again, then a paddle wheel or a jump
         if !up && n + 1 < tiers { c.go([1.9, 2.3, 2.7][d]); top -= 0.5 }

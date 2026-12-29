@@ -60,7 +60,7 @@ pub fn cannon() -> [Vec<Mesh>; 2] {
     w.tint = [0.50, 0.33, 0.22]; for x in [-0.27, 0.27] { w.m = at(x, 0.62, 1.45); w.timber(1.25, 0.12, 0.44, Timber { row: 3.0, bottom: true, seed: x + 5.0, ..Default::default() }) } w.m = DMat4::IDENTITY; p.m = DMat4::IDENTITY;
     for x in [-0.42, 0.42] { for z in [0.45, 1.2] { w.m = at(x, 0.24, z) * DMat4::from_rotation_z(PI / 2.0); w.tint = [0.45, 0.30, 0.20]; w.lathe(0.0, 0.0, &[[0.001, -0.05], [0.24, -0.05], [0.24, 0.05], [0.001, 0.05]], Lathe { seg: 24, us: Some(0.1), ..Default::default() }); s.tint = DARK; s.m = w.m; turned(&mut s, &[[0.235, -0.055], [0.255, -0.055], [0.255, 0.055], [0.235, 0.055]], 24); turned(&mut s, &[[0.001, -0.08], [0.06, -0.08], [0.06, 0.08], [0.001, 0.08]], 14) } }
     g.tint = [0.30, 0.30, 0.32]; g.m = at(0.0, MUZZLE, 0.0) * DMat4::from_rotation_x(PI / 2.0 - 0.10); // the lathe's axis lies along the barrel, a little nose-up
-    turned(&mut g, &[[0.17, -0.02], [0.17, -0.30], [0.27, -0.30]].map(|[r, y]| [r, -y - 0.32]), 32); turned(&mut g, &[[0.17, 0.0], [0.30, 0.0], [0.33, 0.05], [0.33, 0.12], [0.27, 0.17], [0.28, 0.55], [0.32, 0.58], [0.32, 0.66], [0.29, 0.69], [0.33, 1.15], [0.36, 1.18], [0.36, 1.28], [0.26, 1.40], [0.09, 1.46], [0.09, 1.50], [0.13, 1.56], [0.09, 1.64], [0.001, 1.66]], 36); g.m = DMat4::IDENTITY;
+    g.tint = [0.05; 3]; turned(&mut g, &[[0.001, 0.5], [0.26, 0.5], [0.26, 0.0]], 32); g.tint = [0.30, 0.30, 0.32]; turned(&mut g, &[[0.26, 0.0], [0.30, 0.0], [0.33, 0.05], [0.33, 0.12], [0.27, 0.17], [0.28, 0.55], [0.32, 0.58], [0.32, 0.66], [0.29, 0.69], [0.33, 1.15], [0.36, 1.18], [0.36, 1.28], [0.26, 1.40], [0.09, 1.46], [0.09, 1.50], [0.13, 1.56], [0.09, 1.64], [0.001, 1.66]], 36); g.m = DMat4::IDENTITY;
     [done(vec![(Skin::Wood, w), (Skin::Paint, p), (Skin::Steel, s)]), done(vec![(Skin::Steel, g)])]
 }
 /// A wobbling lump of soft cheese around the origin.
@@ -104,11 +104,13 @@ pub fn block_of(along: f64, across: f64, h: f64, wall: bool, paint: [f64; 3]) ->
 pub fn ball() -> Vec<Mesh> {
     let mut g = Geo::new(); g.aux = FRESH; let (n, m) = (32usize, 18usize); for k in 0..n { g.tint = if k % 8 < 2 { YELLOW } else { RED }; let mut prev: Option<[u32; 2]> = None; for j in 0..=m { let b = (0.004 + 0.992 * j as f64 / m as f64) * PI; let row = [k, k + 1].map(|i| { let a = i as f64 / n as f64 * TAU; let d = DVec3::new(b.cos(), b.sin() * a.cos(), b.sin() * a.sin()); g.v(d * BALL_R, d, a * 0.12, b * 0.12, 1.0, 0.0) }); if let Some(q) = prev { g.q(q[0], q[1], row[1], row[0]) } prev = Some(row) } } done(vec![(Skin::Paint, g)])
 }
+/// Two cheeks and an axle that a big gun rests on; they turn with it.
+pub fn cradle(height: f64) -> Vec<Mesh> {
+    let mut s = Geo::new(); s.tint = DARK; for x in [-0.72, 0.72] { s.m = at(x, height + 0.28, 1.95); s.plate(0.14, 0.95, 1.24, Plate { chamfer: 0.03, bottom: true, nx: 1, nz: Some(1), us: 0.3, ..Default::default() }) } s.m = DMat4::IDENTITY; rod(&mut s, [-0.86, height + 0.02, 1.48], [0.86, height + 0.02, 1.48], 0.13, 16); done(vec![(Skin::Steel, s)])
+}
 /// What a big gun stands on, with its muzzle's ground point at the origin: a pedestal beside the course, or an arch `width` wide over it.
 pub fn stand(height: f64, width: Option<f64>, paint: [f64; 3]) -> Vec<Mesh> {
     let (mut p, mut s) = (Geo::new(), Geo::new()); p.tint = paint; p.aux = FRESH; let y = height - 0.95;
-    // a cradle: two cheeks and an axle that the gun rests on
-    s.tint = DARK; for x in [-0.72, 0.72] { s.m = at(x, height + 0.28, 1.95); s.plate(0.14, 0.95, 1.24, Plate { chamfer: 0.03, bottom: true, nx: 1, nz: Some(1), us: 0.3, ..Default::default() }) } s.m = DMat4::IDENTITY; rod(&mut s, [-0.86, height + 0.02, 1.48], [0.86, height + 0.02, 1.48], 0.13, 16);
     match width {
         None => { p.lathe(0.0, 1.5, &[[1.15, -1.6], [1.15, y - 0.12], [1.05, y], [0.002, y]], Lathe { seg: 40, us: Some(0.07), ..Default::default() }); s.tint = STEEL; s.lathe(0.0, 1.5, &[[1.17, y - 0.42], [1.19, y - 0.40], [1.19, y - 0.32], [1.17, y - 0.30]], Lathe { seg: 40, us: Some(0.3), ..Default::default() }) }
         Some(w) => { for x in [-1.0, 1.0] { p.m = at(x * w / 2.0, y, 1.8); p.plate(0.4, 0.6, y + 0.6, Plate { chamfer: 0.04, bottom: true, nx: 1, nz: Some(1), us: 0.12, ..Default::default() }) } p.m = at(0.0, y + 0.02, 2.3); p.plate(w + 0.8, 1.6, 0.30, Plate { chamfer: 0.05, bottom: true, nx: 4, nz: Some(2), us: 0.12, ..Default::default() }) }

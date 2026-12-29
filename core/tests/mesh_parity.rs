@@ -63,7 +63,7 @@ fn fur_matches() {
 #[test]
 fn posts_match() {
     #[derive(serde::Deserialize)] struct Old { pos: [f64; 3], r: f64, h: f64 }
-    let old: Vec<Old> = serde_json::from_str(include_str!("data/obstacles.json")).unwrap(); assert_eq!(old.len(), CLASSIC.posts.len());
-    let mut worst = 0f64; for (a, b) in old.iter().zip(&CLASSIC.posts) { for (x, y) in a.pos.iter().chain([&a.r, &a.h]).zip(b.pos.iter().chain([&b.r, &b.h])) { worst = worst.max((x - y).abs()) } }
+    let old: Vec<Old> = serde_json::from_str(include_str!("data/obstacles.json")).unwrap(); let posts = decks::posts(&CLASSIC.surfaces); assert_eq!(old.len(), posts.len());
+    let mut worst = 0f64; for (a, b) in old.iter().zip(&posts) { for (x, y) in a.pos.iter().chain([&a.r, &a.h]).zip(b.pos.iter().chain([&b.r, &b.h])) { worst = worst.max((x - y).abs()) } }
     println!("posts: worst difference {worst:e}"); assert!(worst < 0.006, "{worst}");
 }

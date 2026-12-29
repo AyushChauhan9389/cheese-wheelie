@@ -30,6 +30,12 @@ fn sound(c: &MapCode, l: Level) {
     for q in l.rollers.iter().filter(|q| q.muzzle[1] == 0.0) { assert!(q.muzzle[2] - 1.25 > CHASE.h + 5.6 * 5.6 / 30.0 + 0.5, "{c}: the camera hits an arch") }
     // balls keep rolling on the slope until they burst, without a jump on the way
     for q in &l.rollers { let (s, k) = q.heading.sin_cos(); for [side, reach] in &q.lanes { let mut last = q.top; for i in 1..=(reach / 0.2) as usize + 1 { let d = (i as f64 * 0.2).min(*reach); let y = l.floor(q.x + s * d + k * side, q.z - k * d + s * side).unwrap_or(f64::NAN); assert!((y - last).abs() < 0.3, "{c}: a ball leaves the slope after {d:.1} of {reach:.1}"); last = y } } }
+    // nothing solid stands inside something else
+    let tall: Vec<_> = l.posts.iter().filter(|p| !p.barrel && p.r > 0.2).collect(); for (i, a) in tall.iter().enumerate() { for b in &tall[..i] { let apart = (a.pos[0] - b.pos[0]).hypot(a.pos[2] - b.pos[2]); assert!(apart > a.r + b.r, "{c}: two gun stands overlap") } }
+    // every shot is worth dodging: it goes most of the way down, and through nothing solid
+    for q in &l.rollers { let (s, k) = q.heading.sin_cos(); assert!(!q.lanes.is_empty(), "{c}: a gun with nowhere to shoot"); for [side, reach] in &q.lanes { assert!(*reach > 4.5, "{c}: a ball stops after {reach:.1}");
+        for b in &l.bumpers { let (dx, dz) = (b.x - q.x, b.z - q.z); let (along, across) = (dx * s - dz * k, dx * k + dz * s); assert!(along < 0.0 || along > *reach || (across - side).abs() > BALL_R + BUMPER_R, "{c}: a ball rolls through a bumper") } } }
+    for q in &l.cannons { let (s, k) = q.heading.sin_cos(); for b in l.posts.iter().filter(|p| p.barrel) { let (dx, dz) = (b.pos[0] - q.x, b.pos[2] - q.z); let (along, across) = (dx * s - dz * k, dx * k + dz * s); assert!(along < 0.0 || along > q.reach || across.abs() > BLOB_R + b.r, "{c}: cheese flies through a barrel, {:.2} from its middle", across.abs()) } }
     // nobody is swept off a checkpoint
     for p in &l.checkpoints { for q in &l.sweepers { assert!((p.x - q.x).hypot(p.z - q.z) > q.length + 0.8, "{c}: a beam reaches a checkpoint") } }
     // a row of barrels has exactly one way through, and none along the edges
