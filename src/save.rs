@@ -1,0 +1,28 @@
+//! Best time and settings, kept in the user's application data folder.
+use cheese_render::Tier; use serde::{Deserialize, Serialize}; use cheese_core::generate::{MapCode, VERSION}; use std::{collections::BTreeMap, path::PathBuf};
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] #[serde(default)] pub struct Save { /// on the original course
+    pub best: Option<f64>, /// on random maps, by code and generator version
+    bests: BTreeMap<String, f64>, pub muted: bool, pub quality: String, pub settings: crate::settings::Settings }
+impl Default for Save { fn default() -> Self { Save { best: None, bests: BTreeMap::new(), muted: false, quality: "high".into(), settings: Default::default() } } }
+const LEVELS: [(&str, Tier); 3] = [("high", Tier::High), ("medium", Tier::Medium), ("low", Tier::Low)];
+fn path() -> Option<PathBuf> { let dir = ["APPDATA", "XDG_CONFIG_HOME"].iter().find_map(|k| std::env::var_os(k).map(PathBuf::from)).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?; Some(dir.join("Cheese Wheelie").join("save.json")) }
+fn key(c: &MapCode) -> String { format!("{c}/{VERSION}") }
+impl Save {
+    pub fn load() -> Self { path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    /// Playing on matters more than saving, so problems are only reported.
+    pub fn store(&self) {
+        let Some(p) = path() else { return }; let tmp = p.with_extension("tmp"); // written aside first: a crash cannot leave half a file
+        let done = std::fs::create_dir_all(p.parent().expect("save file has a folder")).and_then(|_| std::fs::write(&tmp, serde_json::to_vec_pretty(self).expect("save is plain data"))).and_then(|_| std::fs::rename(&tmp, &p)); if let Err(e) = done { eprintln!("could not save {}: {e}", p.display()) }
+    }
+    /// `None` is the original course.
+    pub fn best(&self, map: Option<&MapCode>) -> Option<f64> { match map { None => self.best, Some(c) => self.bests.get(&key(c)).copied() } }
+    pub fn set_best(&mut self, map: Option<&MapCode>, time: f64) { match map { None => self.best = Some(time), Some(c) => { self.bests.insert(key(c), time); } } }
+    pub fn tier(&self) -> Tier { LEVELS.iter().find(|l| l.0 == self.quality).map_or(Tier::High, |l| l.1) }
+    pub fn next_quality(&mut self) { let i = LEVELS.iter().position(|l| l.0 == self.quality).unwrap_or(0); self.quality = LEVELS[(i + 1) % 3].0.into() }
+}
+#[cfg(test)] mod tests { use super::*;
+    #[test] fn quality_cycles_and_odd_files_fall_back() { let mut s = Save::default(); for q in ["medium", "low", "high"] { s.next_quality(); assert_eq!(s.quality, q) } let s: Save = serde_json::from_str(r#"{"quality":"ultra","extra":1}"#).unwrap(); assert_eq!(s.tier(), Tier::High); assert_eq!(s.best, None) }
+    #[test] fn each_map_has_its_own_best() {
+        let old: Save = serde_json::from_str(r#"{"best":46.8,"muted":true,"quality":"low"}"#).unwrap(); let mut s = old; let (a, b): (MapCode, MapCode) = ("HARD-CHEESE".parse().unwrap(), "EASY-CHEESE".parse().unwrap());
+        s.set_best(Some(&a), 50.0); let s: Save = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap(); assert_eq!((s.best(None), s.best(Some(&a)), s.best(Some(&b))), (Some(46.8), Some(50.0), None));
+    } }

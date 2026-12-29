@@ -1,0 +1,10 @@
+import { openGame } from './browser.mjs'; import { writeFileSync, mkdirSync } from 'node:fs';
+const out = process.argv[3]; mkdirSync(out, { recursive: true });
+const { page, close } = await openGame(process.argv[2]);
+console.log(await page.evaluate(async () => { const g = __game, a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }); return { webgpu: g.renderer.backend.isWebGPUBackend, gpu: a?.info?.vendor + ' ' + a?.info?.architecture }; }));
+await page.screenshot({ path: out + '/title.png' });
+const tree = await page.evaluate(() => { const L = []; const f = (o, d) => { L.push(' '.repeat(d) + `${o.type} "${o.name}" ${o.material ? o.material.type + '#' + o.material.id : ''} ${o.geometry ? Object.entries(o.geometry.attributes).map(([k, a]) => k + ':' + a.count + 'x' + a.itemSize + a.array.constructor.name[0]).join(',') + ' idx ' + o.geometry.index?.count : ''} ${o.count ?? ''}`); if (d < 8) o.children.forEach(c => c.isBone || f(c, d + 1)); }; f(__game.scene, 0); return L; });
+writeFileSync(out + '/tree.txt', tree.join('\n')); console.log(tree.length, 'objects');
+const sh = await page.evaluate(async () => { const g = __game, seen = new Set(), R = {}; const todo = []; g.scene.traverse(o => { if (o.isMesh && !seen.has(o.material)) { seen.add(o.material); todo.push(o); } }); for (const o of todo) { try { const s = await g.renderer.debug.getShaderAsync(g.scene, g.camera, o); R[o.material.id + '_' + (o.name || 'mesh').replace(/\W/g, '-')] = s; } catch (e) { R['err' + o.material.id] = { vertexShader: String(e), fragmentShader: '' }; } } return R; });
+for (const [k, s] of Object.entries(sh)) { writeFileSync(`${out}/${k}.vert.wgsl`, s.vertexShader || ''); writeFileSync(`${out}/${k}.frag.wgsl`, s.fragmentShader || ''); } console.log(Object.keys(sh));
+await close();

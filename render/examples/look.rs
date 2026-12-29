@@ -1,0 +1,26 @@
+//! Pictures of random maps, from above and along the way: look -- <out dir> <code>...
+//! CODE@Night shows a map at another time of day.
+use cheese_core::{generate::*, level::*, physics::ground_at}; use cheese_render::*; use glam::{Mat4, Vec3}; use std::{path::Path, sync::Arc, time::Instant};
+mod common;
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); std::fs::create_dir_all(&a[1]).unwrap(); let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()); let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
+    let (d, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: ad.limits(), ..Default::default() })).unwrap(); let fmt = wgpu::TextureFormat::Rgba8Unorm; let mut r = Renderer::new(&d, &q, Path::new("../assets"), Tier::High, fmt, CLASSIC.clone(), &|_| ()); let (w, h) = (960u32, 540u32);
+    let tex = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] }); let view = tex.create_view(&Default::default());
+    let buf = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: (w * h * 4) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    for code in &a[2..] {
+        let t = Instant::now(); let (seed, mood) = code.split_once('@').map_or((code.as_str(), None), |(a, b)| (a, Some(b))); let mut l = seed.parse::<MapCode>().map(|c| generate(&c)).unwrap_or_else(|_| panic!("bad code {code}")); if let Some(m) = mood { l.look.mood = [Mood::Day, Mood::Dawn, Mood::Sunset, Mood::Overcast, Mood::Night].into_iter().find(|x| format!("{x:?}") == m).expect("a mood") } let l = Arc::new(l); let t1 = t.elapsed(); let c = Course::new(l.clone()); let t2 = t.elapsed(); r.set_course(&d, c); println!("{code} {:?}: laid out in {:.1} ms, meshes {:.0} ms, upload {:.0} ms", l.look.mood, t1.as_secs_f64() * 1e3, (t2 - t1).as_secs_f64() * 1e3, (t.elapsed() - t2).as_secs_f64() * 1e3);
+        let end = l.route.last().unwrap().at; let (lo, hi) = l.route.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), s| { let p = Vec3::new(s.x as f32, 0.0, s.z as f32); (a.min(p), b.max(p)) }); let mid = (lo + hi) / 2.0; let size = (hi - lo).max_element().max(40.0);
+        // the map from above, then the first of each kind of obstacle from just before it
+        let mut spots: Vec<(String, f64)> = vec![("above".into(), 0.0)]; for s in &l.surfaces { if ["slider", "cracked", "sweep", "pad", "belt", "yard", "windy", "spiral", "step", "crest", "girder", "range", "slick", "flip", "push", "slope", "spin"].contains(&s.id) && !spots.iter().any(|x| x.0 == s.id) { let near = l.route.iter().min_by(|a, b| (a.x - s.x).hypot(a.z - s.z).total_cmp(&(b.x - s.x).hypot(b.z - s.z))).unwrap().at; let len = match s.kind { Kind::Box { length, .. } => length, _ => 8.0 }; spots.push((s.id.into(), (near - len / 2.0 - 0.8).max(1.0))) } }
+        spots.push(("start".into(), 2.0)); spots.push(("end".into(), end - 9.0));
+        for (shot, (name, from)) in spots.iter().enumerate() {
+            let mut f = common::load(Path::new("../ref/shots/start.json")); f.time = 3.0 + shot as f32; f.bokeh = 0.0; f.focus_range = 21.0;
+            let s = l.route.iter().find(|s| s.at >= *from).unwrap(); let n = l.route.iter().find(|n| n.at > s.at + 1.0).unwrap(); let y = [0.0, 0.05, -0.05].iter().find_map(|e| ground_at(&l, s.x + e, s.z + e, 1e9, false, f.time as f64, &[])).map_or(1.0, |g| g.y) as f32;
+            let dir = Vec3::new((n.x - s.x) as f32, 0.0, (n.z - s.z) as f32).normalize(); let p = Vec3::new(s.x as f32, y, s.z as f32); let turn = Mat4::from_rotation_y((-dir.x).atan2(-dir.z)); f.wheel = Mat4::from_translation(p + Vec3::Y * 0.55) * turn; f.mouse = Mat4::from_translation(p + Vec3::Y * 1.1) * turn;
+            let (eye, at, up, fov) = if shot == 0 { (mid + Vec3::new(0.0, size * 0.95, size * 0.45), mid, Vec3::Y, 60.0) } else { (p - dir * 4.6 + Vec3::Y * 3.4, p + dir * 3.5 + Vec3::Y * 0.6, Vec3::Y, 60.0) };
+            f.camera = glam::camera::rh::view::look_at_mat4(eye, at, up).inverse(); f.fov = fov; let sun = Vec3::new(SUN_DIR[0] as f32, SUN_DIR[1] as f32, SUN_DIR[2] as f32); f.sun_target = p; f.sun = p + sun * 32.0;
+            let mut e = d.create_command_encoder(&Default::default()); r.render(&d, &q, &mut e, &view, (w, h), &f, false); e.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None } }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }); q.submit([e.finish()]);
+            buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); d.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap(); let px = buf.slice(..).get_mapped_range().unwrap().to_vec(); buf.unmap(); image::RgbaImage::from_raw(w, h, px).unwrap().save(Path::new(&a[1]).join(format!("{code}-{name}.png"))).unwrap();
+        }
+    }
+}

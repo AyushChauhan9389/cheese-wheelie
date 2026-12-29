@@ -1,0 +1,11 @@
+target*/
+ref/
+node_modules/
+*.log
+dist/
+
+# test output
+t_parts/
+golden.txt
+*.tmp
+__pycache__/

@@ -1,0 +1,170 @@
+//! Cheese Wheelie for the desktop: Bevy provides the window, input and UI; the game, sound and renderer are our own.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod game; mod input; mod mixer; mod particles; mod save; mod screens; mod settings; mod tumble;
+use bevy::{core_pipeline::schedule::{Core2d, Core2dSystems}, input::{gamepad::Gamepad, keyboard::{Key, KeyboardInput}}, prelude::*, render::{Extract, ExtractSchedule, RenderApp, renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery}, view::ViewTarget}, window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode, WindowResolution}};
+use cheese_core::{generate::MapCode, level::{CLASSIC, Level}, stock::{self, STOCK}}; use cheese_render::{Course, Frame, Renderer, Tier}; use game::{Game, Notice, Phase}; use input::Controls; use mixer::{Audio, Now, Sounds}; use save::Save; use screens::{Click, Hud, Pointer, Screen, Screens}; use std::{path::PathBuf, sync::{Arc, LazyLock, Mutex, mpsc}};
+
+/// The renderer is built on a loading thread and used by Bevy's render world.
+#[derive(Resource, Clone, Default)] struct Shared(Arc<Mutex<Option<Renderer>>>);
+#[derive(Resource, Clone, Default)] struct Picture { frame: Option<Frame>, /// goes up with every new frame, so an unchanged one is not drawn again
+    number: u64 }
+enum Loaded { Progress(f64, &'static str), Game(Box<Game>), Sounds(Box<Sounds>), Renderer, /// the renderer has switched to this map
+    Map(Option<MapCode>, Arc<Level>) }
+struct App_ { screens: Screens, controls: Controls, save: Save, game: Option<Box<Game>>, audio: Option<Audio>, load: mpsc::Receiver<Loaded>, ready: bool, /// None is the original course
+    map: Option<MapCode>, switching: bool, /// where to go once loading is done
+    then: Screen, /// frames and seconds since the counter was last shown
+    count: (u32, f64), /// milliseconds of game logic per frame, for the demo report
+    cost: Vec<f64>, /// the same for the menus and the riding display
+    ui_cost: Vec<f64>, /// a button pressed by the demo
+    demo_click: Option<Click> }
+
+/// Next to the program when shipped, in the project folder while developing.
+fn assets() -> PathBuf { std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("assets"))).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/assets") } else { "assets" })) }
+fn read(name: &str) -> Vec<u8> { let p = assets().join(name); std::fs::read(&p).unwrap_or_else(|e| panic!("missing game file {}: {e}", p.display())) }
+
+/// A plain message box: at this point there is no window to draw in.
+#[cfg(windows)] fn tell(text: &str) {
+    #[link(name = "user32")] unsafe extern "system" { fn MessageBoxW(owner: *const u8, text: *const u16, title: *const u16, kind: u32) -> i32; }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>(); let (text, title) = (wide(text), wide("Cheese Wheelie"));
+    unsafe { MessageBoxW(std::ptr::null(), text.as_ptr(), title.as_ptr(), 0x10) }; // SAFETY: both strings end in zero and outlive the call
+}
+#[cfg(not(windows))] fn tell(text: &str) { eprintln!("{text}") }
+
+/// The self-playing test: it never shows a window, takes the focus or makes a sound.
+fn testing() -> bool { std::env::args().any(|a| a == "--demo") }
+
+/// Puts the window settings into effect.
+fn dress(w: &mut Window, s: &settings::Settings) {
+    let args: Vec<String> = std::env::args().collect(); let asked = |n: &str| args.iter().any(|a| a == n);
+    w.mode = if asked("--full") || (s.fullscreen && !testing()) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+    w.present_mode = if s.vsync && !asked("--no-vsync") { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync }; w.desired_maximum_frame_latency = std::num::NonZeroU32::new(if s.low_latency { 1 } else { 2 });
+}
+
+fn main() {
+    if !assets().join("mouse/mouse.gltf.json").is_file() { tell("The game can't find its \"assets\" folder.\n\nIf you opened it from inside the zip, unzip the whole folder first, then start it from there."); std::process::exit(1) }
+    if let Err(why) = bevy::tasks::block_on(cheese_render::needs::check()) { tell(&format!("Cheese Wheelie can't start on this computer.\n\n{why}\n\nUpdating the graphics driver may help.")); std::process::exit(1) }
+    let shared = Shared::default(); let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some({ let mut w = Window { title: "Cheese Wheelie".into(), visible: !testing(), focused: !testing(), skip_taskbar: testing(), resolution: WindowResolution::new(1280, 720), resize_constraints: WindowResizeConstraints { min_width: 800.0, min_height: 480.0, ..default() }, ..default() }; dress(&mut w, &Save::load().settings); w }), ..default() }));
+    app.insert_resource(ClearColor(Color::srgb_u8(0x1c, 0x4f, 0x86))).insert_resource(shared.clone()).init_resource::<Picture>().add_systems(Startup, setup).add_systems(Update, run);
+    if testing() { app.add_systems(Update, demo::drive.before(run)); }
+    app.sub_app_mut(RenderApp).insert_resource(shared).init_resource::<Picture>().add_systems(ExtractSchedule, |main: Extract<Res<Picture>>, mut p: ResMut<Picture>| *p = main.clone()).add_systems(Core2d, draw.after(Core2dSystems::MainPass).before(Core2dSystems::EarlyPostProcess));
+    app.run();
+}
+fn draw(view: ViewQuery<&ViewTarget>, shared: Res<Shared>, pic: Res<Picture>, queue: Res<RenderQueue>, mut last: Local<u64>, mut ctx: RenderContext) {
+    let Some(frame) = &pic.frame else { return }; let mut lock = shared.0.lock().expect("renderer lock"); let Some(r) = lock.as_mut() else { return }; let target = view.into_inner(); let size = target.main_texture().size(); let d = ctx.render_device().wgpu_device().clone();
+    r.render(&d, &queue, ctx.command_encoder(), target.get_unsampled_color_attachment().view, (size.width, size.height), frame, *last == pic.number); *last = pic.number;
+}
+#[allow(clippy::too_many_arguments)]
+fn load_renderer(d: RenderDevice, q: RenderQueue, tier: Tier, level: Arc<Level>, shared: Shared, tx: mpsc::Sender<Loaded>) {
+    *shared.0.lock().expect("renderer lock") = None; // a closed channel means the window is gone
+    std::thread::spawn(move || { let step = |p: f32| { let _ = tx.send(Loaded::Progress(0.1 + 0.85 * p as f64, if p < 0.5 { "Hanging the decks" } else if p < 0.7 { "Waking the mouse" } else if p < 0.85 { "Ripening the cheese" } else { "Lighting the sky" })); }; let r = Renderer::new(d.wgpu_device(), &q, &assets(), tier, bevy::render::render_resource::TextureFormat::Rgba8Unorm, level, &step); *shared.0.lock().expect("renderer lock") = Some(r); let _ = tx.send(Loaded::Renderer); });
+}
+/// Builds a map off to the side, so the picture never stalls.
+fn load_map(d: RenderDevice, map: Option<MapCode>, shared: Shared, tx: mpsc::Sender<Loaded>) {
+    std::thread::spawn(move || { let level = stock::level(map.as_ref()); let course = Course::new(level.clone()); if let Some(r) = shared.0.lock().expect("renderer lock").as_mut() { r.set_course(d.wgpu_device(), course) } let _ = tx.send(Loaded::Map(map, level)); });
+}
+fn setup(world: &mut World) {
+    let save = Save::load(); let (tx, load) = mpsc::channel(); let (d, q, shared) = (world.resource::<RenderDevice>().clone(), world.resource::<RenderQueue>().clone(), world.resource::<Shared>().clone()); load_renderer(d, q, save.tier(), CLASSIC.clone(), shared, tx.clone());
+    let (best, t2) = (save.best(None), tx.clone()); std::thread::spawn(move || { LazyLock::force(&STOCK); let _ = t2.send(Loaded::Game(Box::new(Game::new(&read("mouse/mouse.gltf.json"), CLASSIC.clone(), best)))); }); std::thread::spawn(move || { let _ = tx.send(Loaded::Sounds(Box::new(Sounds::build()))); });
+    let ui = cheese_ui::Ui::new(read("fonts/sansitaone-SansitaOne.ttf"), read("fonts/signika-500.ttf"), read("fonts/signika-600.ttf")); let mut commands = world.commands(); commands.spawn((Camera2d, Msaa::Off, bevy::camera::CompositingSpace::Srgb)); let screens = Screens::new(ui, &mut commands); world.flush(); // sRGB blending is how browsers mix menus
+    world.insert_non_send(App_ { screens, controls: Controls::default(), save, game: None, audio: None, load, ready: false, map: None, switching: false, then: Screen::Title, count: (0, 0.0), cost: vec![], ui_cost: vec![], demo_click: None });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut focus: MessageReader<WindowFocused>, mut typed: MessageReader<KeyboardInput>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut pic: ResMut<Picture>, mut images: ResMut<Assets<Image>>, mut nodes: Query<(&mut Node, &mut ImageNode, &mut Visibility)>, gpu: (Res<RenderDevice>, Res<RenderQueue>, Res<Shared>)) {
+    let a = &mut *a; let raw = time.delta_secs_f64(); let dt = raw.min(0.05); let (w, h) = (window.width() as f64, window.height() as f64);
+    if keys.just_pressed(KeyCode::F11) { a.save.settings.fullscreen = window.mode == WindowMode::Windowed; dress(&mut window, &a.save.settings); a.save.store() }
+    if focus.read().any(|f| !f.focused) { a.controls.release() } if w < 1.0 || h < 1.0 { if a.screens.screen() == Screen::Ride { a.screens.go(Screen::Paused) } return } // minimised
+    // --- loading
+    while let Ok(m) = a.load.try_recv() { match m { Loaded::Progress(p, s) => a.screens.progress = (p, s.into()), Loaded::Game(g) => a.game = Some(g), Loaded::Sounds(s) => a.audio = Audio::start(*s, a.save.muted || testing(), a.save.settings.volumes()), Loaded::Renderer => a.ready = true,
+        Loaded::Map(map, level) => { a.switching = false; let level_name = level.plan.name(); a.screens.map = map.as_ref().map_or("Classic".into(), MapCode::to_string); if let Some(g) = &mut a.game { let level = level.clone(); g.set_level(level, a.save.best(map.as_ref())); g.play() } a.screens.announce(level_name); a.map = map; a.controls.release(); a.screens.go(Screen::Ride) } } }
+    if a.screens.screen() == Screen::Loading && a.ready && a.game.is_some() { a.screens.progress = (1.0, "Ready".into()); if let (true, Some(g)) = (a.then == Screen::Settings, &a.game) { pic.frame = Some(g.frame(a.save.tier())); pic.number += 1 } a.screens.go(std::mem::replace(&mut a.then, Screen::Title)) }
+    // --- buttons and keys
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]); let k = |c| !ctrl && keys.just_pressed(c); let left = MouseButton::Left;
+    let p = Pointer { at: window.cursor_position(), pressed: mouse.just_pressed(left), released: mouse.just_released(left), down: mouse.pressed(left), up_key: k(KeyCode::ArrowUp), down_key: k(KeyCode::ArrowDown), left_key: k(KeyCode::ArrowLeft), right_key: k(KeyCode::ArrowRight), enter: k(KeyCode::Enter), space: k(KeyCode::Space) }; let screen = a.screens.screen(); let mut click = a.screens.clicked(&p, &a.save);
+    let keys_typed: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
+    if screen == Screen::Random && !ctrl { let c = &mut a.screens.chooser; for k in keys_typed { match k { Key::Character(s) => s.chars().for_each(|k| c.type_key(k)), Key::Backspace => { c.seed.pop(); } _ => {} } } if k(KeyCode::Tab) { click = Some(Click::Roll) } } else if k(KeyCode::Tab) { click = match screen { Screen::Title => Some(Click::Maps), Screen::Stock => Some(Click::Random), _ => click } }
+    a.controls.read(raw, &keys, &pads, screen == Screen::Ride, a.save.settings.keys(), a.save.settings.steer()); let start = std::mem::take(&mut a.controls.pause); if (k(KeyCode::KeyP) && !matches!(screen, Screen::Random | Screen::Settings)) || k(KeyCode::Escape) || start { click = match screen { Screen::Stock | Screen::Random | Screen::Settings => Some(Click::Back), Screen::Ride => Some(Click::Pause), Screen::Paused => Some(Click::Resume), _ => None } } if k(KeyCode::KeyM) && screen != Screen::Random { click = Some(Click::Sound) }
+    if let Some(action) = a.screens.waiting { click = None; if keys.just_pressed(KeyCode::Escape) { a.screens.waiting = None } else if let Some(&key) = keys.get_just_pressed().find(|k| a.save.settings.clone().bind(action, **k)) { a.save.settings.bind(action, key); a.save.store(); a.screens.waiting = None } }
+    click = click.or(a.demo_click.take()); if a.switching { click = None } let mut switch = None;
+    let mut next = Effect::default(); let from = screen;
+    if let (Some(c), Some(g)) = (click, &mut a.game) {
+        let to = match c {
+            Click::Maps => { g.leave(); a.screens.bests = STOCK.iter().map(|m| a.save.best(m.code.as_ref())).collect(); Some(Screen::Stock) } Click::Back => if screen == Screen::Settings { a.save.store(); a.screens.close_settings(); None } else { Some(if screen == Screen::Random { Screen::Stock } else { Screen::Title }) },
+            Click::Settings => { a.screens.open_settings(); None } Click::Page(p) => { a.screens.page = p; None } Click::ResetControls => { a.save.settings.reset_controls(); a.save.store(); None }
+            Click::Set(row, to) => { adjust(a.screens.page, row, to.map(Change::To).unwrap_or(Change::Next), &mut a.save, &mut a.screens.waiting, &mut next); None } Click::Nudge(row, by) => { adjust(a.screens.page, row, Change::By(by), &mut a.save, &mut a.screens.waiting, &mut next); None } Click::Seed => None,
+            Click::Random => { if a.screens.chooser.seed.is_empty() { a.screens.chooser.roll() } Some(Screen::Random) } Click::Stock(i) => { switch = Some(STOCK[i].code.clone()); None }
+            Click::Level(d) => { a.screens.chooser.difficulty = d; None } Click::Roll => { a.screens.chooser.roll(); None } Click::RideMap => { switch = a.screens.chooser.code().map(Some); None }
+            Click::Play => { g.play(); a.screens.announce(g.ride.level.plan.name()); Some(Screen::Ride) } Click::Again | Click::Restart => { g.restart(); Some(Screen::Ride) } Click::Retry => { g.respawn(); Some(Screen::Ride) } Click::Resume => Some(Screen::Ride), Click::Pause => Some(Screen::Paused),
+            Click::Sound => { a.save.muted = !a.save.muted; if let Some(s) = &a.audio { s.mute(a.save.muted) } a.save.store(); None }
+            Click::Quality => { a.save.next_quality(); next.detail = true; None } };
+        if let Some(s) = to { a.controls.release(); a.screens.go(s) }
+        if next.detail { a.save.store(); let (tx, rx) = mpsc::channel(); a.load = rx; a.ready = false; pic.frame = None; load_renderer(gpu.0.clone(), gpu.1.clone(), a.save.tier(), g.ride.level.clone(), gpu.2.clone(), tx); if from == Screen::Settings { a.then = Screen::Settings } else { g.leave() } a.screens.progress = (0.1, "Warming up".into()); a.screens.go(Screen::Loading) }
+        if next.window { dress(&mut window, &a.save.settings) } if let (true, Some(s)) = (next.sound, &a.audio) { s.mute(a.save.muted || testing()); s.volume(a.save.settings.volumes()) } g.shaking = a.save.settings.shake;
+    }
+    a.count.0 += 1; a.count.1 += raw; if !a.save.settings.fps { a.screens.fps = None } else if a.count.1 >= 0.5 { a.screens.fps = Some((a.count.0 as f64 / a.count.1).round() as u32); a.count = (0, 0.0) }
+    if let Some(map) = switch { let (tx, rx) = mpsc::channel(); a.load = rx; a.switching = true; load_map(gpu.0.clone(), map, gpu.2.clone(), tx) }
+    // --- the game itself
+    let screen = a.screens.screen(); let sf = window.scale_factor(); let mut hud = Hud { time: 0.0, speed: 0.0, lean: 0.0, checkpoint: 0 };
+    if let Some(g) = &mut a.game { if a.ready {
+        if !a.screens.frozen() && screen != Screen::Loading {
+            let begun = std::time::Instant::now();
+            if std::mem::take(&mut a.controls.restart) && matches!(g.phase, Phase::Ride | Phase::Fall) { g.respawn() }
+            if g.update(dt, a.controls.input(), w / h) { a.controls.jump_used() }
+            for n in g.notices.drain(..) { match n { Notice::Wipeout(c) => a.screens.wipeout(c), Notice::NewBest(t) => { a.save.set_best(a.map.as_ref(), t); a.save.store() } Notice::Finished { time, best, falls } => { a.screens.result = screens::Result { time, best, falls }; a.screens.go(Screen::Win) } } }
+            if let Some(s) = &mut a.audio { for c in g.cues.drain(..) { s.play(c) } let r = &g.ride; let riding = g.phase == Phase::Ride; s.update(dt, Now { speed: r.v, mat: r.surface, grounded: riding && r.grounded, panic: if riding { r.panic() } else { 0.0 }, lean: r.lean, riding, falling: g.phase == Phase::Fall, wind: g.wind() }) } g.cues.clear();
+            pic.frame = Some(g.frame(a.save.tier())); pic.number += 1; if a.cost.len() < 5000 { a.cost.push(begun.elapsed().as_secs_f64() * 1e3) }
+        }
+        hud = Hud { time: g.time, speed: g.ride.v, lean: g.ride.lean, checkpoint: g.cp };
+    } }
+    let begun = std::time::Instant::now(); a.screens.update(raw.min(0.1), cheese_ui::View { w, h, scale: sf as f64 }, &hud, a.save.best(a.map.as_ref()), &a.save, &p, &mut images, &mut nodes); if screen == Screen::Ride && a.ui_cost.len() < 5000 { a.ui_cost.push(begun.elapsed().as_secs_f64() * 1e3) }
+}
+
+#[derive(Clone, Copy)] enum Change { Next, To(u8), By(i8) }
+/// What else has to happen after a setting changed.
+#[derive(Default)] struct Effect { window: bool, sound: bool, detail: bool }
+fn adjust(page: settings::Page, row: usize, c: Change, save: &mut Save, waiting: &mut Option<usize>, e: &mut Effect) {
+    use settings::Page::*; let before = save.settings.clone(); let s = &mut save.settings; let flip = |b: &mut bool| *b = !*b; let slide = |v: &mut u8| match c { Change::To(n) => *v = n.min(10), Change::By(d) => *v = (*v).min(10).saturating_add_signed(d).min(10), Change::Next => {} };
+    match (page, row) {
+        (Graphics, 0) => { save.next_quality(); e.detail = true; return } (Graphics, 1) => { flip(&mut s.fullscreen); e.window = true } (Graphics, 2) => { flip(&mut s.vsync); e.window = true } (Graphics, 3) => { flip(&mut s.low_latency); e.window = true } (Graphics, 4) => flip(&mut s.fps), (Graphics, 5) => flip(&mut s.shake),
+        (Audio, 0) => { save.muted = !save.muted; e.sound = true; save.store(); return } (Audio, 1) => { slide(&mut s.master); e.sound = true } (Audio, 2) => { slide(&mut s.effects); e.sound = true } (Audio, 3) => { slide(&mut s.ambience); e.sound = true }
+        (Controls, 6) => slide(&mut s.steering), (Controls, i) if i < 6 => { if matches!(c, Change::Next) { *waiting = Some(i) } } _ => {}
+    }
+    if *s != before && !matches!(c, Change::To(_)) { save.store() } // a dragged slider is saved when the settings close
+}
+
+/// `--demo <folder>`: plays by itself for a few seconds and saves pictures, to check the whole program.
+/// `--full` after either starts in fullscreen, `--no-vsync` lets frames run as fast as they can.
+/// `--demo <folder> <code>`: types the code on the map screen and lets the bot ride that map to the win screen, then goes back to Classic.
+mod demo {
+    use super::*; use bevy::{input::ButtonState, render::view::screenshot::{Screenshot, save_to_disk}}; use cheese_core::bot::Pilot;
+    #[derive(Default)] pub struct Demo { at: usize, wait: f64, ms: Vec<f64>, ready: f64, asked: f64 }
+    impl Demo {
+        fn next(&mut self) { self.at += 1; self.wait = 0.0 }
+        fn report(&mut self, a: &App_) { let mut m = std::mem::take(&mut self.ms); m.sort_by(f64::total_cmp); if !m.is_empty() { println!("frames {}, median {:.1} ms, slowest 1% {:.1} ms, slowest {:.1} ms", m.len(), m[m.len() / 2], m[m.len() * 99 / 100], m[m.len() - 1]) } let mut c = a.cost.clone(); c.sort_by(f64::total_cmp); let mut u = a.ui_cost.clone(); u.sort_by(f64::total_cmp); println!("game logic median {:.2} ms, display median {:.2} ms and slowest 1% {:.2} ms, ready after {:.1} s", c[c.len() / 2], u[u.len() / 2], u[u.len() * 99 / 100], self.ready); println!("sound {}", if a.audio.is_some() { "running" } else { "unavailable" }) }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn drive(mut s: Local<Demo>, time: Res<Time<Real>>, mut a: NonSendMut<App_>, mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: MessageWriter<KeyboardInput>, window: Single<Entity, With<PrimaryWindow>>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+        let args: Vec<String> = std::env::args().collect(); let Some(at) = args.iter().position(|x| x == "--demo") else { return }; let Some(dir) = args.get(at + 1) else { return }; let code = args.get(at + 2).filter(|c| !c.starts_with("--")); let dt = time.delta_secs_f64(); if s.at > 0 { s.wait += dt; s.ms.push(dt * 1000.0) }
+        let mut shot = |n: &str| { commands.spawn(Screenshot::primary_window()).observe(save_to_disk(PathBuf::from(dir).join(format!("{n}.png")))); }; use KeyCode::*; let scr = a.screens.screen(); let phase = a.game.as_ref().map(|g| g.phase);
+        if let Some(code) = code { match s.at {
+            0 if scr == Screen::Title => { s.ready = time.elapsed_secs_f64(); s.next() }
+            1 if s.wait > 1.0 => { keys.press(Tab); s.ms.clear(); s.next() } 2 if s.wait > 0.8 => { keys.release(Tab); println!("opening the maps: slowest frame {:.1} ms", s.ms.iter().copied().fold(0.0, f64::max)); keys.press(ArrowDown); s.next() }
+            3 if s.wait > 0.2 => { keys.release(ArrowDown); keys.press(ArrowRight); s.next() } 4 if s.wait > 0.3 => { keys.release(ArrowRight); shot("map-0-stock"); s.next() } 5 if s.wait > 0.5 => { a.demo_click = Some(Click::Random); s.next() }
+            6 if s.wait > 0.3 => { a.screens.chooser.seed.clear(); for c in code.chars() { for state in [ButtonState::Pressed, ButtonState::Released] { typed.write(KeyboardInput { key_code: KeyA, logical_key: Key::Character(c.to_string().into()), state, text: None, repeat: false, window: *window }); } } s.next() }
+            7 if s.wait > 0.8 => { shot("map-1-pick"); s.next() } 8 if s.wait > 0.5 => { keys.press(Enter); s.asked = time.elapsed_secs_f64(); s.ms.clear(); s.next() }
+            9 if scr == Screen::Ride => { println!("{} ready in {:.0} ms", a.screens.map, (time.elapsed_secs_f64() - s.asked) * 1e3); keys.release(Enter); if let Some(g) = &mut a.game { g.pilot = Some(Pilot::new(&g.ride)); g.started = true } s.next() }
+            10 if s.wait > 9.0 => { shot("map-2-ride"); s.at = 11 } 10 | 11 if phase == Some(Phase::Fall) => { println!("the bot fell"); exit.write(AppExit::error()); }
+            11 if scr == Screen::Win && s.wait > 1.0 => { s.report(&a); let r = &a.screens.result; println!("won in {:.1} s with {} falls; saved best {:?}", r.time, r.falls, a.save.best(a.map.as_ref())); s.next() }
+            12 if s.wait > 1.5 => { shot("map-3-win"); s.next() } 13 if s.wait > 0.5 => { if let Some(g) = &mut a.game { g.pilot = None } a.demo_click = Some(Click::Maps); s.next() }
+            14 if s.wait > 0.5 => { a.demo_click = Some(Click::Stock(STOCK.iter().position(|m| m.code.is_none()).unwrap_or(0))); s.next() } 15 if scr == Screen::Ride && s.wait > 1.5 => { shot("map-4-classic"); println!("back on {}, best {:?}", a.screens.map, a.save.best(a.map.as_ref())); s.next() } 16 if s.wait > 0.8 => { a.demo_click = Some(Click::Settings); s.next() } 17 if s.wait > 0.6 => { shot("map-5-settings"); s.next() } 18 if s.wait > 0.3 => { a.demo_click = Some(Click::Page(settings::Page::Controls)); s.next() } 19 if s.wait > 0.6 => { shot("map-6-controls"); s.next() } 20 if s.wait > 0.3 => { a.demo_click = Some(Click::Quality); s.next() }
+            21 if scr == Screen::Loading => s.next(), 22 if scr == Screen::Settings => s.next(), 23 if s.wait > 2.0 => { shot("map-7-detail"); println!("detail is now {}", a.save.quality); s.next() } 24 if s.wait > 0.3 => { a.demo_click = Some(Click::Set(4, None)); s.next() } 25 if s.wait > 0.3 => { keys.press(KeyJ); s.next() }
+            26 if s.wait > 0.3 => { keys.release(KeyJ); println!("hop is now on {}", a.save.settings.key_label(4)); shot("map-8-key"); s.next() } 27 if s.wait > 0.3 => { a.demo_click = Some(Click::Back); s.next() } 28 if s.wait > 0.8 => { exit.write(AppExit::Success); } _ => {}
+        } } else { match s.at {
+            0 if scr == Screen::Loading && time.elapsed_secs_f64() > 0.3 => { shot("1-loading"); s.at = 1 } 1 if scr == Screen::Title => { s.at = 2; s.wait = 0.0; s.ready = time.elapsed_secs_f64() } 2 if s.wait > 2.0 => { shot("2-title"); s.at = 3 } 3 if s.wait > 2.5 => { keys.press(Enter); s.at = 4 } 4 => { keys.release(Enter); keys.press(KeyW); s.at = 5; s.ms.clear() }
+            5 if s.wait > 4.2 => { shot("3-ride"); keys.press(Space); s.at = 6 } 6 if s.wait > 4.4 => { keys.release(Space); keys.press(KeyD); s.at = 7 } 7 if scr == Screen::Ride && phase == Some(Phase::Fall) => { s.wait = 0.0; s.at = 8 } 8 if s.wait > 0.5 => { shot("4-crash"); keys.release(KeyD); keys.release(KeyW); s.at = 9 }
+            9 if s.wait > 3.0 => { s.report(&a); keys.press(KeyP); s.at = 10 } 10 if s.wait > 3.5 => { keys.release(KeyP); shot("5-paused"); s.at = 11 } 11 if s.wait > 4.5 => { exit.write(AppExit::Success); } _ => {}
+        } }
+        if time.elapsed_secs_f64() > 110.0 { println!("demo stuck at step {} on {scr:?}", s.at); exit.write(AppExit::error()); }
+    }
+}
