@@ -8,11 +8,19 @@ A mouse balancing on a wheel of cheese, above the clouds. A native desktop game 
 - `src/`: the game itself (Bevy for the window and input), sound, saves and settings
 
 ## Commands
-- Play: `cargo run`
+- Play: `CHEESE_SERVER=http://127.0.0.1:8080 cargo run`, with the server from the private repo running; debug builds take pictures and models from `assets/`
 - Test: `cargo test`, and `cargo test --release --manifest-path core/Cargo.toml` for the maps, bots and obstacles
 - Zip for players: `python tools/bundle.py`
 
 Maps come from codes such as `HARD-K7QF2M`. If the generator changes, raise `VERSION` in `core/src/generate.rs`.
+
+## Server and bucket
+Maps and accounts come from the server, pictures and models from a bucket. After changing anything in `assets/`:
+
+1. `python tools/assets.py upload s3://BUCKET --endpoint-url URL` (leave out the URL for Amazon). It also updates `assets.json`; commit that.
+2. Files are named after their content, so older versions of the game keep finding theirs. Never delete old ones.
+
+The bucket must allow public reading. Its address goes into `ASSETS_URL` on the server, and the server's address into this repository's variable `CHEESE_SERVER`.
 
 ## Releasing
 Raise `version` in `Cargo.toml`, commit, then push a matching tag such as `v0.2.0`. GitHub runs every test, builds the Windows zip and publishes it as a release.

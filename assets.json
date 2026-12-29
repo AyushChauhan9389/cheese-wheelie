@@ -1,0 +1,177 @@
+[
+ {
+  "path": "mouse/mouse.gltf.json",
+  "sha256": "a1e4693597b046f0d80db1d5ca30f4fd666a82307fd31c1be15e13487b044c0a",
+  "size": 4725142
+ },
+ {
+  "path": "mouse/skin_albedo.webp",
+  "sha256": "3fb4f380c8d6011758f0a552fcc686e96f18e274d081aa5408ce5ce49baf9f47",
+  "size": 71642
+ },
+ {
+  "path": "mouse/skin_art.webp",
+  "sha256": "3af56fedc3eff5b362803c9a55377fdf8e70f46558c8a2197bd67d942bc9413c",
+  "size": 69730
+ },
+ {
+  "path": "mouse/skin_normal.webp",
+  "sha256": "5dc82f7ba62e4e5aa7a84d7045e7c5b774b317cf0f16a8b50421305a4b7a150c",
+  "size": 99762
+ },
+ {
+  "path": "props/bark_c.webp",
+  "sha256": "b957f018bfb235f64cfb5135cec39caf4d774d5e645b61001cd902f3ee974944",
+  "size": 121574
+ },
+ {
+  "path": "props/bark_h.webp",
+  "sha256": "98a2b0e45c2ac393689557be5c00d9a1f1a4adbd5f5f8af778135125c95937dc",
+  "size": 11658
+ },
+ {
+  "path": "props/bark_n.jpg",
+  "sha256": "c5ae25d585fbecd2f6f0f49bdcf43d3f2148c973d1d958d43bc038c0cd138994",
+  "size": 360454
+ },
+ {
+  "path": "props/cheq_n.jpg",
+  "sha256": "8d49798904cb6447f557d361521f0225ca0d498ffd87f064b7171b7fdc03a6ea",
+  "size": 160793
+ },
+ {
+  "path": "props/cloth_n.jpg",
+  "sha256": "cb402a5cb580b272a32379b07bc37dc758cbf8bfb76e704182c7a4763ebe8901",
+  "size": 13811
+ },
+ {
+  "path": "props/lantern.gltf.json",
+  "sha256": "edce5f2d7a7bc0e888c584a8ff37f2197a2dfaa168ce711224b9979e3a1a2fee",
+  "size": 143602
+ },
+ {
+  "path": "props/lantern_arm.webp",
+  "sha256": "715a5bfe1532f546b22ba4a70480c00136561fe32ef8881d190e2802b69eb603",
+  "size": 37310
+ },
+ {
+  "path": "props/lantern_c.webp",
+  "sha256": "d626ed5597eb2fcb122c5a1bf86aac5099cd94b8aa9f0956572e5b29a8ab3b30",
+  "size": 19950
+ },
+ {
+  "path": "props/logend_c.webp",
+  "sha256": "84145fbdb0d2342c8654cae07cfdafdfd27d06dcb1a182e222d533d577742b25",
+  "size": 30366
+ },
+ {
+  "path": "props/logend_n.jpg",
+  "sha256": "c2a2e435da6e84a5c691dadb3451e03d9e7184042ab79820f5c345fe7baebadd",
+  "size": 100583
+ },
+ {
+  "path": "props/metal_d.webp",
+  "sha256": "245a33e504f10ade9b731a50885c09795d6a9f3a5f3482edb18cb09a141ba4ad",
+  "size": 37932
+ },
+ {
+  "path": "props/rope_c.webp",
+  "sha256": "fc782c53f48460081e03805dc09fd13611929932078755993237611b67e4e9f2",
+  "size": 16604
+ },
+ {
+  "path": "props/rope_n.jpg",
+  "sha256": "bc9785907c3b22bdb248d97ef2fe15c238b832b21b773b4bb79665e3b2cbbaa6",
+  "size": 61851
+ },
+ {
+  "path": "props/wheel.gltf.json",
+  "sha256": "da6256216ecd9b9c9896cf423ba1c90b39fad5b7d6a3c4ec4ea861c6e6296f5a",
+  "size": 544825
+ },
+ {
+  "path": "props/wheel_albedo.webp",
+  "sha256": "a988e3cef5e102e384e67d219c76646808a37babe453ab5f2648be963be22c59",
+  "size": 332302
+ },
+ {
+  "path": "props/wheel_normal.webp",
+  "sha256": "0da8f65ac47a38e6babb433de1d9b350a2aadffd660c9519bed877a570f8829e",
+  "size": 976470
+ },
+ {
+  "path": "props/wheel_orm.webp",
+  "sha256": "21a5835f2bac9665a91eac30f695da6e468fec38132f47c0e4dcfa69a1101565",
+  "size": 432868
+ },
+ {
+  "path": "props/wood_c.webp",
+  "sha256": "c48bb42a8e6377f266b05047cdf6b091b7af7a6af647a94e95f8e6e06d457ccd",
+  "size": 283612
+ },
+ {
+  "path": "props/wood_n.jpg",
+  "sha256": "c90a85d094215b09298541d4b213706566f1a7904c25fe23c1cbce8cbf8d0468",
+  "size": 509200
+ },
+ {
+  "path": "world/cheq_n.jpg",
+  "sha256": "9615c3482233ddfb40662453547417472432c79db13b33652fe24daf826c8d01",
+  "size": 312263
+ },
+ {
+  "path": "world/chips.webp",
+  "sha256": "297d6538ffee992131741aa639eaabcf0329cf8da5440029f4a20750a9bb126e",
+  "size": 171976
+ },
+ {
+  "path": "world/cloud.json",
+  "sha256": "ee78f27606d15e77b229cbe80ecc5f7b99807ca6ae31ce109912bf3c52e119f3",
+  "size": 95
+ },
+ {
+  "path": "world/cloud_sdf.webp",
+  "sha256": "c844fbaa8c94f50b7775431f855c4fe68d1f83c83e6b3e121f5849dcd9c23746",
+  "size": 372954
+ },
+ {
+  "path": "world/cloud_sun.webp",
+  "sha256": "727d093a155fd181aee573339b5d9911f17d736d6e7be122badce5a720a19082",
+  "size": 189610
+ },
+ {
+  "path": "world/lantern.gltf.json",
+  "sha256": "8c4a40429266e39bc240a87af6778acd0eaf1238838458b9c1b10389eb0e61b3",
+  "size": 869880
+ },
+ {
+  "path": "world/rope_c.webp",
+  "sha256": "fc782c53f48460081e03805dc09fd13611929932078755993237611b67e4e9f2",
+  "size": 16604
+ },
+ {
+  "path": "world/rope_n.jpg",
+  "sha256": "bc9785907c3b22bdb248d97ef2fe15c238b832b21b773b4bb79665e3b2cbbaa6",
+  "size": 61851
+ },
+ {
+  "path": "world/sky.webp",
+  "sha256": "7e9fac691f9e6f5cb70202f9790a5095cd596ea397e7afcff75a2e7fa230f260",
+  "size": 205314
+ },
+ {
+  "path": "world/steel_n.jpg",
+  "sha256": "6d2981f1c40bc7a24c8ad7c6de0f0bedcefa0474f8bebf42748cfa2f74c9c4a6",
+  "size": 132193
+ },
+ {
+  "path": "world/wood_c.webp",
+  "sha256": "c8d2d7edaa59db656cc2cb22fa8e767242124a8e467aba904f753419e5aa6fc0",
+  "size": 1010846
+ },
+ {
+  "path": "world/wood_n.jpg",
+  "sha256": "035373ff37910078266b834098e0ec7909b1b891708d81fdf5a7ea4aa9a89c26",
+  "size": 2492970
+ }
+]

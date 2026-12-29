@@ -1,0 +1,140 @@
+//! Everything that comes from the server or the bucket: game files, maps, accounts. What was downloaded once is kept.
+use cheese_core::{generate::{MapCode, VERSION}, level::Level, stock::{Stock, from_above}}; use cheese_ui::{Icon, Look}; use serde::{Deserialize, Serialize, de::DeserializeOwned}; use sha2::{Digest, Sha256}; use std::{path::{Path, PathBuf}, sync::{Arc, LazyLock, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, time::Duration};
+
+/// Built into the game; the variable of the same name overrides it for testing.
+fn server() -> Result<String, String> {
+    let s = std::env::var("CHEESE_SERVER").ok().or(option_env!("CHEESE_SERVER").map(Into::into)).filter(|s: &String| !s.is_empty()).ok_or("This copy of the game has no server address")?;
+    if s.starts_with("https://") || s.starts_with("http://127.0.0.1:") { Ok(s.trim_end_matches('/').into()) } else { Err("The server address is not secure".into()) }
+}
+const NO_SERVER: &str = "Can't reach the server";
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build()).build().into());
+/// Status and body.
+fn fetch(method: &str, url: &str, token: &str, body: Option<serde_json::Value>) -> Result<(u16, Vec<u8>), String> {
+    let auth = |r: ureq::http::request::Builder| if token.is_empty() { r } else { r.header("Authorization", format!("Bearer {token}")) }; let r = auth(ureq::http::Request::builder().method(method).uri(url));
+    let sent = match body { Some(b) => AGENT.run(r.header("Content-Type", "application/json").body(b.to_string()).map_err(|e| e.to_string())?), None => AGENT.run(r.body(()).map_err(|e| e.to_string())?) };
+    let mut a = sent.map_err(|_| NO_SERVER.to_string())?; let status = a.status().as_u16(); Ok((status, a.body_mut().with_config().limit(64 << 20).read_to_vec().map_err(|_| NO_SERVER.to_string())?))
+}
+/// Asks the server; a refusal comes back as its own sentence for the player.
+fn ask(method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> Result<Vec<u8>, (u16, String)> {
+    #[derive(Deserialize)] struct No { error: String } let (status, bytes) = fetch(method, &format!("{}{path}", server().map_err(|e| (0, e))?), token, body).map_err(|e| (0, e))?;
+    if status < 300 { Ok(bytes) } else { Err((status, serde_json::from_slice::<No>(&bytes).map_or(NO_SERVER.into(), |n| n.error))) }
+}
+fn json<T: DeserializeOwned>(b: Vec<u8>) -> Result<T, (u16, String)> { serde_json::from_slice(&b).map_err(|_| (0, "The server's answer makes no sense".into())) }
+
+fn cache() -> Result<PathBuf, String> { ["LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"].iter().find_map(|k| std::env::var_os(k)).map(|d| PathBuf::from(d).join("Cheese Wheelie")).ok_or("There is nowhere to keep the game's files".into()) }
+/// Written aside first: a crash cannot leave half a file.
+fn keep(p: &Path, bytes: &[u8]) -> Result<(), String> { let tmp = p.with_extension("part"); std::fs::create_dir_all(p.parent().expect("a file has a folder")).and_then(|_| std::fs::write(&tmp, bytes)).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("Can't save the game's files: {e}")) }
+
+#[derive(Deserialize)] struct File { path: String, sha256: String, size: u64 }
+static ASSETS: OnceLock<PathBuf> = OnceLock::new();
+/// The folder with pictures and models. Only after `prepare`.
+pub fn assets() -> PathBuf { ASSETS.get().expect("the files are ready").clone() }
+/// The folder is named after the whole list, so a new version of the game never mixes with an old one.
+fn get_assets(step: &(dyn Fn(f64) + Sync)) -> Result<PathBuf, String> {
+    if cfg!(debug_assertions) && std::env::var_os("CHEESE_DOWNLOAD").is_none() { return Ok(concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into()) }
+    let list = include_str!("../assets.json"); let files: Vec<File> = serde_json::from_str(list).expect("a good list"); let dir = cache()?.join(format!("files-{}", &hex(list.as_bytes())[..12]));
+    let missing: Vec<&File> = files.iter().filter(|f| std::fs::metadata(dir.join(&f.path)).map_or(true, |m| m.len() != f.size)).collect(); if missing.is_empty() { return Ok(dir) }
+    #[derive(Deserialize)] struct Config { assets: String } let bucket = json::<Config>(ask("GET", "/v1/config", "", None).map_err(|e| e.1)?).map_err(|e| e.1)?.assets; let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|s| { let all: Vec<_> = (0..6).map(|_| s.spawn(|| { while let Some(f) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+        let (status, bytes) = fetch("GET", &format!("{bucket}/assets/{}", f.sha256), "", None)?; if status != 200 || hex(&bytes) != f.sha256 { return Err("A game file arrived damaged".to_string()) }
+        keep(&dir.join(&f.path), &bytes)?; step((done.fetch_add(1, Ordering::Relaxed) + 1) as f64 / missing.len() as f64) } Ok(()) })).collect(); all.into_iter().try_for_each(|t| t.join().expect("no panic")) })?;
+    Ok(dir)
+}
+fn hex(b: &[u8]) -> String { Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect() }
+
+static OFFICIAL: OnceLock<(Vec<Stock>, Vec<Arc<Level>>)> = OnceLock::new();
+/// The 20 official maps. Only after `prepare`.
+pub fn stock() -> &'static [Stock] { &OFFICIAL.get().expect("the maps are ready").0 }
+fn read_official(b: &[u8]) -> Option<(Vec<Stock>, Vec<Arc<Level>>)> {
+    #[derive(Deserialize)] struct One { name: String, code: String, layout: Level } let all: Vec<One> = serde_json::from_slice(b).ok()?; if all.len() != 20 || !all.iter().any(|m| m.code == "CLASSIC") || !all.iter().all(|m| m.layout.usable()) { return None }
+    Some(all.into_iter().map(|m| { let code = m.code.parse::<MapCode>().ok(); (Stock { name: m.name, difficulty: code.as_ref().map(|c| c.difficulty).unwrap_or_default(), mood: m.layout.look.mood, plan: m.layout.plan, path: from_above(&m.layout), code }, Arc::new(m.layout)) }).unzip())
+}
+/// Gets whatever this computer does not have yet, trying until it works. Tells how far it is and what it is doing.
+pub fn prepare(tell: &(dyn Fn(f64, &str) + Sync)) {
+    let get = || -> Result<(), String> {
+        if OFFICIAL.get().is_none() { let p = cache()?.join(format!("maps/official-{VERSION}.json")); let maps = match std::fs::read(&p).ok().and_then(|b| read_official(&b)) { Some(m) => m, None => { tell(0.02, "Fetching the maps"); let b = ask("GET", &format!("/v1/official?version={VERSION}"), "", None).map_err(|e| e.1)?; let m = read_official(&b).ok_or("The server's maps make no sense")?; keep(&p, &b)?; m } }; let _ = OFFICIAL.set(maps); }
+        let _ = ASSETS.set(get_assets(&|k| tell(0.02 + 0.08 * k, &format!("Downloading the game's files, {:.0}%", k * 100.0)))?); Ok(())
+    };
+    while let Err(e) = get() { eprintln!("{e}"); tell(0.02, &format!("{e}. Trying again...")); std::thread::sleep(Duration::from_secs(4)) }
+}
+/// The layout of a map; None is the original course. Layouts never change, so one that was downloaded stays good.
+pub fn level(code: Option<&MapCode>) -> Result<Arc<Level>, &'static str> {
+    if let Some(i) = stock().iter().position(|m| m.code.as_ref() == code) { return Ok(OFFICIAL.get().expect("the maps are ready").1[i].clone()) } let code = code.expect("Classic is official");
+    let p = cache().map_err(|_| NO_SERVER)?.join(format!("maps/{VERSION}-{code}.json")); if let Some(l) = std::fs::read(&p).ok().and_then(|b| Level::read(&b)) { return Ok(Arc::new(l)) }
+    let b = ask("GET", &format!("/v1/layout?code={code}&version={VERSION}"), "", None).map_err(|(s, _)| if s == 429 { "Too many new maps, wait a little" } else { NO_SERVER })?; let l = Level::read(&b).ok_or("That map is damaged")?; let _ = keep(&p, &b); Ok(Arc::new(l))
+}
+
+#[derive(Serialize, Deserialize, Clone)] struct Account { token: String, username: String, /** shown until the player leaves the screen, never kept */ #[serde(skip_serializing, default)] recovery_code: Option<String> }
+#[derive(Deserialize, Clone)] struct Shared { id: i64, name: String, code: String, author: String }
+enum Done { In(Account), Out, Maps(Vec<Shared>), Said(&'static str) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)] pub enum Board { #[default] Account, Maps }
+pub enum Act { Ride(MapCode), Account }
+pub struct Row { pub label: String, pub value: String, /** can be clicked */ pub live: bool }
+/// The account and shared maps screens. The rows and buttons sit where the settings have theirs.
+#[derive(Default)] pub struct Online { account: Option<Account>, pub board: Board, tab: usize, /** username, password, recovery code, map name, map code */ text: [String; 5], focus: usize, note: String, maps: Vec<Shared>, sure: Option<i64>, busy: Option<mpsc::Receiver<Result<Done, (u16, String)>>> }
+const PAGE: usize = 7;
+fn account_file() -> Option<PathBuf> { Some(crate::save::path()?.with_file_name("account.json")) }
+impl Online {
+    pub fn load() -> Self { Online { account: account_file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()), ..Default::default() } }
+    pub fn open(&mut self, b: Board, ridden: Option<&MapCode>) { self.board = b; if let Some(c) = ridden { self.text[4] = c.to_string() } self.show(0) }
+    fn show(&mut self, tab: usize) { self.tab = tab; self.focus = 0; self.note.clear(); self.sure = None; self.text[1].clear(); self.text[2].clear(); if let Some(a) = &mut self.account { a.recovery_code = None } if self.board == Board::Maps { self.maps.clear(); self.list(None) } }
+    pub fn leave(&mut self) { self.show(0); self.note.clear() }
+    pub fn title(&self) -> &'static str { if self.board == Board::Account { "Account" } else { "Online maps" } }
+    pub fn tabs(&self) -> &'static [&'static str] { match self.board { Board::Account if self.account.is_some() => &[], Board::Account => &["Log in", "Sign up", "Forgot"], Board::Maps => &["New", "Mine", "Share"] } }
+    pub fn tab(&self) -> usize { self.tab }
+    pub fn focus(&self) -> usize { self.focus }
+    fn needs_account(&self) -> bool { self.board == Board::Maps && self.tab > 0 && self.account.is_none() }
+    /// Which texts can be typed on this page.
+    fn fields(&self) -> &'static [usize] { match (self.board, self.tab) { (Board::Account, _) if self.account.is_some() => &[], (Board::Account, 2) => &[0, 2, 1], (Board::Account, _) => &[0, 1], (Board::Maps, 2) if self.account.is_some() => &[4, 3], _ => &[] } }
+    pub fn rows(&self) -> Vec<Row> {
+        if let (Board::Account, Some(a)) = (self.board, &self.account) { let mut v = vec![Row { label: "Logged in as".into(), value: a.username.clone(), live: false }]; if let Some(c) = &a.recovery_code { v.push(Row { label: "Recovery code".into(), value: c.clone(), live: false }) } return v }
+        let f = self.fields(); if !f.is_empty() { return f.iter().enumerate().map(|(i, &k)| Row { label: match k { 1 if self.tab == 2 => "New password", k => ["Username", "Password", "Recovery code", "Name", "Map code"][k] }.into(), value: { let t = if k == 1 { "*".repeat(self.text[1].chars().count().min(24)) } else { self.text[k].clone() }; if i == self.focus { t + "_" } else { t } }, live: true }).collect() }
+        self.maps.iter().map(|m| Row { label: m.name.clone(), value: if self.tab == 1 { m.code.clone() } else { format!("{} by {}", m.code.split('-').next().unwrap_or(""), m.author) }, live: true }).collect()
+    }
+    pub fn hint(&self) -> String {
+        if self.busy.is_some() { return "One moment...".into() } if !self.note.is_empty() { return self.note.clone() } if self.needs_account() { return "Log in to share maps and see your own.".into() }
+        match (self.board, self.tab) { (Board::Account, _) if self.account.as_ref().is_some_and(|a| a.recovery_code.is_some()) => "Write this code down now. It is the only way back in if you forget your password.", (Board::Account, _) if self.account.is_some() => "Your maps are under Maps, then Online.", (Board::Account, 1) => "3 to 16 letters, digits or _ for the name, and at least 8 characters for the password.", (Board::Account, 2) => "Use the recovery code you got when you signed up.", (Board::Account, _) => "Type, and use Tab for the next line.", (_, 0) => "Click a map to ride it.", (_, 1) => "Click a map to ride it. To remove it, point at it with the arrow keys and press Delete.", _ => "Everyone can ride it, and it stays exactly as it is now." }.into()
+    }
+    pub fn action(&self) -> Option<(Look, Icon, &'static str)> { Some(match (self.board, self.tab) { _ if self.needs_account() => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, _) if self.account.is_some() => (Look::Blue, Icon::Back, "Log out"), (Board::Account, 0) => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, 1) => (Look::Cheese, Icon::Play, "Sign up"), (Board::Account, _) => (Look::Cheese, Icon::Play, "Change it"), (_, 2) => (Look::Cheese, Icon::Flag, "Share"), _ if self.maps.len() == PAGE => (Look::Blue, Icon::Map, "Older"), _ => (Look::Blue, Icon::Again, "Newest") }) }
+    /// Button `i`, counted as in the settings: tabs from 0, rows from 3, 11 the action.
+    pub fn click(&mut self, i: usize) -> Option<Act> {
+        if self.busy.is_some() { return None } match i { 0..3 => self.show(i), 11 => return self.act(), _ => { self.focus = i - 3; if self.fields().is_empty() { return self.ride() } } } None
+    }
+    fn ride(&self) -> Option<Act> { self.maps.get(self.focus)?.code.parse().ok().map(Act::Ride) }
+    pub fn enter(&mut self) -> Option<Act> { if self.busy.is_some() { None } else if self.fields().is_empty() && !self.maps.is_empty() && self.board == Board::Maps { self.ride() } else { self.act() } }
+    pub fn step(&mut self, by: isize) { let n = self.rows().len(); if n > 0 { self.focus = (self.focus as isize + by).rem_euclid(n as isize) as usize; self.sure = None } }
+    pub fn type_key(&mut self, c: char) { let Some(&k) = self.fields().get(self.focus) else { return }; let good = match k { 0 => c.is_ascii_alphanumeric() || c == '_', 1 => !c.is_control(), 2 | 4 => c.is_ascii_alphanumeric() || c == '-', _ => c.is_ascii_alphanumeric() || " -'!?.".contains(c) }; if good && self.text[k].len() < [16, 124, 23, 24, 19][k] { self.text[k].push(if matches!(k, 2 | 4) { c.to_ascii_uppercase() } else { c }) } }
+    pub fn erase(&mut self) { if let Some(&k) = self.fields().get(self.focus) { self.text[k].pop(); } }
+    /// Removes one of the player's own maps, at the second press.
+    pub fn remove(&mut self) {
+        let Some(m) = self.maps.get(self.focus).filter(|_| self.tab == 1 && self.busy.is_none()) else { return }; if self.sure != Some(m.id) { self.sure = Some(m.id); self.note = format!("Press Delete again to remove {}.", m.name); return }
+        let (path, token) = (format!("/v1/maps/{}", m.id), self.token()); self.start(move || { ask("DELETE", &path, &token, None)?; Ok(Done::Maps(mine(&token, None)?)) })
+    }
+    fn token(&self) -> String { self.account.as_ref().map_or(String::new(), |a| a.token.clone()) }
+    fn start(&mut self, f: impl FnOnce() -> Result<Done, (u16, String)> + Send + 'static) { let (tx, rx) = mpsc::channel(); self.busy = Some(rx); self.note.clear(); self.sure = None; std::thread::spawn(move || { let _ = tx.send(f()); }); }
+    fn list(&mut self, before: Option<i64>) { if self.tab == 2 || self.needs_account() { return } let (own, token) = (self.tab == 1, self.token()); self.start(move || Ok(Done::Maps(if own { mine(&token, before)? } else { maps("community", "", before)? }))) }
+    fn act(&mut self) -> Option<Act> {
+        if self.needs_account() { return Some(Act::Account) } let [name, password, code, map_name, map] = self.text.clone(); let token = self.token(); let enter = |path: &'static str, body: serde_json::Value| move || Ok(Done::In(json(ask("POST", path, "", Some(body))?)?));
+        match (self.board, self.tab) {
+            (Board::Account, _) if self.account.is_some() => self.start(move || { let _ = ask("POST", "/v1/logout", &token, None); Ok(Done::Out) }),
+            (Board::Account, 2) => self.start(enter("/v1/recover", serde_json::json!({ "username": name, "recovery_code": code, "new_password": password }))),
+            (Board::Account, t) => self.start(enter(if t == 0 { "/v1/login" } else { "/v1/signup" }, serde_json::json!({ "username": name, "password": password }))),
+            (_, 2) => self.start(move || { ask("POST", "/v1/maps", &token, Some(serde_json::json!({ "name": map_name, "code": map, "version": VERSION })))?; Ok(Done::Said("Shared! Everyone can find it under New.")) }),
+            _ => { let last = self.maps.get(PAGE - 1).map(|m| m.id); self.list(last) }
+        } None
+    }
+    /// Takes in what the server said, if it has answered.
+    pub fn poll(&mut self) {
+        let Some(r) = &self.busy else { return }; let r = match r.try_recv() { Ok(r) => r, Err(mpsc::TryRecvError::Empty) => return, Err(_) => Err((0, NO_SERVER.into())) }; self.busy = None;
+        match r { Ok(Done::In(a)) => { self.keep_account(Some(a)); self.text[1].clear(); self.text[2].clear(); self.tab = 0 } Ok(Done::Out) => { self.keep_account(None); self.show(0) } Ok(Done::Maps(m)) => { self.note = if m.is_empty() { "Nothing here yet.".into() } else { String::new() }; self.focus = 0; self.maps = m } Ok(Done::Said(s)) => { self.note = s.into(); self.text[3].clear() }
+            Err((status, e)) => { if status == 401 && self.account.is_some() { self.keep_account(None) } self.note = e } }
+    }
+    fn keep_account(&mut self, a: Option<Account>) { if let Some(p) = account_file() { let r = match &a { Some(a) => keep(&p, &serde_json::to_vec(a).expect("plain data")), None => { let _ = std::fs::remove_file(&p); Ok(()) } }; if let Err(e) = r { eprintln!("{e}") } } self.account = a }
+}
+fn maps(list: &str, token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { json(ask("GET", &format!("/v1/maps?list={list}&version={VERSION}&limit={PAGE}{}", before.map_or(String::new(), |b| format!("&before={b}"))), token, None)?) }
+fn mine(token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { maps("mine", token, before) }
+
+#[cfg(test)] mod tests { use super::*;
+    #[test] fn every_file_of_the_game_is_on_the_list() { let files: Vec<File> = serde_json::from_str(include_str!("../assets.json")).unwrap(); assert!(files.len() > 20); for f in &files { let b = std::fs::read(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).join(&f.path)).unwrap(); assert_eq!((hex(&b), b.len() as u64), (f.sha256.clone(), f.size), "{}: run tools/assets.py", f.path) } }
+    #[test] fn typing_moves_between_lines_and_hides_the_password() { let mut o = Online::default(); for c in "An na<_1".chars() { o.type_key(c) } o.step(1); for c in "se cret&".chars() { o.type_key(c) } let r = o.rows(); assert_eq!((r[0].value.as_str(), r[1].value.as_str()), ("Anna_1", "********_")); assert_eq!(o.text[1], "se cret&"); o.leave(); assert!(o.text[1].is_empty()) }
+}

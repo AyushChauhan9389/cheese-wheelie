@@ -1,6 +1,6 @@
 [package]
 name = "cheese-wheelie"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -14,6 +14,8 @@ cheese-render = { path = "render" }
 cheese-ui = { path = "ui" }
 cpal = "0.17"
 glam = "0.33"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
 
 # Dependencies are always optimised, so dev builds are playable.
 [profile.dev]

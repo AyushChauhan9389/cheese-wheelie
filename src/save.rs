@@ -5,7 +5,7 @@ use cheese_render::Tier; use serde::{Deserialize, Serialize}; use cheese_core::g
     bests: BTreeMap<String, f64>, pub muted: bool, pub quality: String, pub settings: crate::settings::Settings }
 impl Default for Save { fn default() -> Self { Save { best: None, bests: BTreeMap::new(), muted: false, quality: "high".into(), settings: Default::default() } } }
 const LEVELS: [(&str, Tier); 3] = [("high", Tier::High), ("medium", Tier::Medium), ("low", Tier::Low)];
-fn path() -> Option<PathBuf> { let dir = ["APPDATA", "XDG_CONFIG_HOME"].iter().find_map(|k| std::env::var_os(k).map(PathBuf::from)).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?; Some(dir.join("Cheese Wheelie").join("save.json")) }
+pub fn path() -> Option<PathBuf> { let dir = ["APPDATA", "XDG_CONFIG_HOME"].iter().find_map(|k| std::env::var_os(k).map(PathBuf::from)).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?; Some(dir.join("Cheese Wheelie").join("save.json")) }
 fn key(c: &MapCode) -> String { format!("{c}/{VERSION}") }
 impl Save {
     pub fn load() -> Self { path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }

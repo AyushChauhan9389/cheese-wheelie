@@ -1,26 +1,23 @@
 //! Cheese Wheelie for the desktop: Bevy provides the window, input and UI; the game, sound and renderer are our own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod game; mod input; mod mixer; mod particles; mod save; mod screens; mod settings; mod tumble;
+mod game; mod input; mod mixer; mod online; mod particles; mod save; mod screens; mod settings; mod tumble;
 use bevy::{core_pipeline::schedule::{Core2d, Core2dSystems}, input::{gamepad::Gamepad, keyboard::{Key, KeyboardInput}}, prelude::*, render::{Extract, ExtractSchedule, RenderApp, renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery}, view::ViewTarget}, window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode, WindowResolution}};
-use cheese_core::{generate::MapCode, level::{CLASSIC, Level}, stock::{self, STOCK}}; use cheese_render::{Course, Frame, Renderer, Tier}; use game::{Game, Notice, Phase}; use input::Controls; use mixer::{Audio, Now, Sounds}; use save::Save; use screens::{Click, Hud, Pointer, Screen, Screens}; use std::{path::PathBuf, sync::{Arc, LazyLock, Mutex, mpsc}};
+use cheese_core::{generate::MapCode, level::Level}; use cheese_render::{Course, Frame, Renderer, Tier}; use game::{Game, Notice, Phase}; use input::Controls; use online::{Act, Online, assets, stock}; use mixer::{Audio, Now, Sounds}; use save::Save; use screens::{Click, Hud, Pointer, Screen, Screens}; use std::{path::PathBuf, sync::{Arc, Mutex, mpsc}};
 
 /// The renderer is built on a loading thread and used by Bevy's render world.
 #[derive(Resource, Clone, Default)] struct Shared(Arc<Mutex<Option<Renderer>>>);
 #[derive(Resource, Clone, Default)] struct Picture { frame: Option<Frame>, /// goes up with every new frame, so an unchanged one is not drawn again
     number: u64 }
-enum Loaded { Progress(f64, &'static str), Game(Box<Game>), Sounds(Box<Sounds>), Renderer, /// the renderer has switched to this map
-    Map(Option<MapCode>, Arc<Level>) }
-struct App_ { screens: Screens, controls: Controls, save: Save, game: Option<Box<Game>>, audio: Option<Audio>, load: mpsc::Receiver<Loaded>, ready: bool, /// None is the original course
+enum Loaded { Progress(f64, String), Game(Box<Game>), Sounds(Box<Sounds>), Renderer, /// the renderer has switched to this map
+    Map(Option<MapCode>, Arc<Level>), /// it could not be downloaded
+    NoMap(&'static str) }
+struct App_ { screens: Screens, controls: Controls, save: Save, online: Online, game: Option<Box<Game>>, audio: Option<Audio>, load: mpsc::Receiver<Loaded>, ready: bool, /// None is the original course
     map: Option<MapCode>, switching: bool, /// where to go once loading is done
     then: Screen, /// frames and seconds since the counter was last shown
     count: (u32, f64), /// milliseconds of game logic per frame, for the demo report
     cost: Vec<f64>, /// the same for the menus and the riding display
     ui_cost: Vec<f64>, /// a button pressed by the demo
     demo_click: Option<Click> }
-
-/// Next to the program when shipped, in the project folder while developing.
-fn assets() -> PathBuf { std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("assets"))).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/assets") } else { "assets" })) }
-fn read(name: &str) -> Vec<u8> { let p = assets().join(name); std::fs::read(&p).unwrap_or_else(|e| panic!("missing game file {}: {e}", p.display())) }
 
 /// A plain message box: at this point there is no window to draw in.
 #[cfg(windows)] fn tell(text: &str) {
@@ -41,7 +38,6 @@ fn dress(w: &mut Window, s: &settings::Settings) {
 }
 
 fn main() {
-    if !assets().join("mouse/mouse.gltf.json").is_file() { tell("The game can't find its \"assets\" folder.\n\nIf you opened it from inside the zip, unzip the whole folder first, then start it from there."); std::process::exit(1) }
     if let Err(why) = bevy::tasks::block_on(cheese_render::needs::check()) { tell(&format!("Cheese Wheelie can't start on this computer.\n\n{why}\n\nUpdating the graphics driver may help.")); std::process::exit(1) }
     let shared = Shared::default(); let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some({ let mut w = Window { title: "Cheese Wheelie".into(), visible: !testing(), focused: !testing(), skip_taskbar: testing(), resolution: WindowResolution::new(1280, 720), resize_constraints: WindowResizeConstraints { min_width: 800.0, min_height: 480.0, ..default() }, ..default() }; dress(&mut w, &Save::load().settings); w }), ..default() }));
@@ -57,17 +53,17 @@ fn draw(view: ViewQuery<&ViewTarget>, shared: Res<Shared>, pic: Res<Picture>, qu
 #[allow(clippy::too_many_arguments)]
 fn load_renderer(d: RenderDevice, q: RenderQueue, tier: Tier, level: Arc<Level>, shared: Shared, tx: mpsc::Sender<Loaded>) {
     *shared.0.lock().expect("renderer lock") = None; // a closed channel means the window is gone
-    std::thread::spawn(move || { let step = |p: f32| { let _ = tx.send(Loaded::Progress(0.1 + 0.85 * p as f64, if p < 0.5 { "Hanging the decks" } else if p < 0.7 { "Waking the mouse" } else if p < 0.85 { "Ripening the cheese" } else { "Lighting the sky" })); }; let r = Renderer::new(d.wgpu_device(), &q, &assets(), tier, bevy::render::render_resource::TextureFormat::Rgba8Unorm, level, &step); *shared.0.lock().expect("renderer lock") = Some(r); let _ = tx.send(Loaded::Renderer); });
+    std::thread::spawn(move || { let step = |p: f32| { let _ = tx.send(Loaded::Progress(0.1 + 0.85 * p as f64, if p < 0.5 { "Hanging the decks" } else if p < 0.7 { "Waking the mouse" } else if p < 0.85 { "Ripening the cheese" } else { "Lighting the sky" }.into()));  }; let r = Renderer::new(d.wgpu_device(), &q, &assets(), tier, bevy::render::render_resource::TextureFormat::Rgba8Unorm, level, &step); *shared.0.lock().expect("renderer lock") = Some(r); let _ = tx.send(Loaded::Renderer); });
 }
 /// Builds a map off to the side, so the picture never stalls.
 fn load_map(d: RenderDevice, map: Option<MapCode>, shared: Shared, tx: mpsc::Sender<Loaded>) {
-    std::thread::spawn(move || { let level = stock::level(map.as_ref()); let course = Course::new(level.clone()); if let Some(r) = shared.0.lock().expect("renderer lock").as_mut() { r.set_course(d.wgpu_device(), course) } let _ = tx.send(Loaded::Map(map, level)); });
+    std::thread::spawn(move || { let level = match online::level(map.as_ref()) { Ok(l) => l, Err(e) => { let _ = tx.send(Loaded::NoMap(e)); return } }; let course = Course::new(level.clone()); if let Some(r) = shared.0.lock().expect("renderer lock").as_mut() { r.set_course(d.wgpu_device(), course) } let _ = tx.send(Loaded::Map(map, level)); });
 }
 fn setup(world: &mut World) {
-    let save = Save::load(); let (tx, load) = mpsc::channel(); let (d, q, shared) = (world.resource::<RenderDevice>().clone(), world.resource::<RenderQueue>().clone(), world.resource::<Shared>().clone()); load_renderer(d, q, save.tier(), CLASSIC.clone(), shared, tx.clone());
-    let (best, t2) = (save.best(None), tx.clone()); std::thread::spawn(move || { LazyLock::force(&STOCK); let _ = t2.send(Loaded::Game(Box::new(Game::new(&read("mouse/mouse.gltf.json"), CLASSIC.clone(), best)))); }); std::thread::spawn(move || { let _ = tx.send(Loaded::Sounds(Box::new(Sounds::build()))); });
-    let ui = cheese_ui::Ui::new(read("fonts/sansitaone-SansitaOne.ttf"), read("fonts/signika-500.ttf"), read("fonts/signika-600.ttf")); let mut commands = world.commands(); commands.spawn((Camera2d, Msaa::Off, bevy::camera::CompositingSpace::Srgb)); let screens = Screens::new(ui, &mut commands); world.flush(); // sRGB blending is how browsers mix menus
-    world.insert_non_send(App_ { screens, controls: Controls::default(), save, game: None, audio: None, load, ready: false, map: None, switching: false, then: Screen::Title, count: (0, 0.0), cost: vec![], ui_cost: vec![], demo_click: None });
+    let save = Save::load(); let (tx, load) = mpsc::channel(); let (d, q, shared) = (world.resource::<RenderDevice>().clone(), world.resource::<RenderQueue>().clone(), world.resource::<Shared>().clone()); let (best, tier, t2) = (save.best(None), save.tier(), tx.clone());
+    std::thread::spawn(move || { online::prepare(&|p, s| { let _ = tx.send(Loaded::Progress(p, s.into())); }); let classic = online::level(None).expect("the maps are ready"); load_renderer(d, q, tier, classic.clone(), shared, tx.clone()); let model = std::fs::read(assets().join("mouse/mouse.gltf.json")).expect("the files are ready"); let _ = tx.send(Loaded::Game(Box::new(Game::new(&model, classic, best)))); }); std::thread::spawn(move || { let _ = t2.send(Loaded::Sounds(Box::new(Sounds::build()))); });
+    let ui = cheese_ui::Ui::new(include_bytes!("../assets/fonts/sansitaone-SansitaOne.ttf").to_vec(), include_bytes!("../assets/fonts/signika-500.ttf").to_vec(), include_bytes!("../assets/fonts/signika-600.ttf").to_vec()); let mut commands = world.commands(); commands.spawn((Camera2d, Msaa::Off, bevy::camera::CompositingSpace::Srgb)); let screens = Screens::new(ui, &mut commands); world.flush(); // sRGB blending is how browsers mix menus
+    world.insert_non_send(App_ { screens, controls: Controls::default(), save, online: Online::load(), game: None, audio: None, load, ready: false, map: None, switching: false, then: Screen::Title, count: (0, 0.0), cost: vec![], ui_cost: vec![], demo_click: None });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -76,24 +72,27 @@ fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<Key
     if keys.just_pressed(KeyCode::F11) { a.save.settings.fullscreen = window.mode == WindowMode::Windowed; dress(&mut window, &a.save.settings); a.save.store() }
     if focus.read().any(|f| !f.focused) { a.controls.release() } if w < 1.0 || h < 1.0 { if a.screens.screen() == Screen::Ride { a.screens.go(Screen::Paused) } return } // minimised
     // --- loading
-    while let Ok(m) = a.load.try_recv() { match m { Loaded::Progress(p, s) => a.screens.progress = (p, s.into()), Loaded::Game(g) => a.game = Some(g), Loaded::Sounds(s) => a.audio = Audio::start(*s, a.save.muted || testing(), a.save.settings.volumes()), Loaded::Renderer => a.ready = true,
+    while let Ok(m) = a.load.try_recv() { match m { Loaded::Progress(p, s) => a.screens.progress = (p, s), Loaded::Game(g) => a.game = Some(g), Loaded::Sounds(s) => a.audio = Audio::start(*s, a.save.muted || testing(), a.save.settings.volumes()), Loaded::Renderer => a.ready = true,
+        Loaded::NoMap(why) => { a.switching = false; a.screens.announce(why) }
         Loaded::Map(map, level) => { a.switching = false; let level_name = level.plan.name(); a.screens.map = map.as_ref().map_or("Classic".into(), MapCode::to_string); if let Some(g) = &mut a.game { let level = level.clone(); g.set_level(level, a.save.best(map.as_ref())); g.play() } a.screens.announce(level_name); a.map = map; a.controls.release(); a.screens.go(Screen::Ride) } } }
     if a.screens.screen() == Screen::Loading && a.ready && a.game.is_some() { a.screens.progress = (1.0, "Ready".into()); if let (true, Some(g)) = (a.then == Screen::Settings, &a.game) { pic.frame = Some(g.frame(a.save.tier())); pic.number += 1 } a.screens.go(std::mem::replace(&mut a.then, Screen::Title)) }
     // --- buttons and keys
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]); let k = |c| !ctrl && keys.just_pressed(c); let left = MouseButton::Left;
     let p = Pointer { at: window.cursor_position(), pressed: mouse.just_pressed(left), released: mouse.just_released(left), down: mouse.pressed(left), up_key: k(KeyCode::ArrowUp), down_key: k(KeyCode::ArrowDown), left_key: k(KeyCode::ArrowLeft), right_key: k(KeyCode::ArrowRight), enter: k(KeyCode::Enter), space: k(KeyCode::Space) }; let screen = a.screens.screen(); let mut click = a.screens.clicked(&p, &a.save);
     let keys_typed: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
-    if screen == Screen::Random && !ctrl { let c = &mut a.screens.chooser; for k in keys_typed { match k { Key::Character(s) => s.chars().for_each(|k| c.type_key(k)), Key::Backspace => { c.seed.pop(); } _ => {} } } if k(KeyCode::Tab) { click = Some(Click::Roll) } } else if k(KeyCode::Tab) { click = match screen { Screen::Title => Some(Click::Maps), Screen::Stock => Some(Click::Random), _ => click } }
-    a.controls.read(raw, &keys, &pads, screen == Screen::Ride, a.save.settings.keys(), a.save.settings.steer()); let start = std::mem::take(&mut a.controls.pause); if (k(KeyCode::KeyP) && !matches!(screen, Screen::Random | Screen::Settings)) || k(KeyCode::Escape) || start { click = match screen { Screen::Stock | Screen::Random | Screen::Settings => Some(Click::Back), Screen::Ride => Some(Click::Pause), Screen::Paused => Some(Click::Resume), _ => None } } if k(KeyCode::KeyM) && screen != Screen::Random { click = Some(Click::Sound) }
+    a.online.poll(); let mut act = None;
+    if screen == Screen::Online && !ctrl { for k in &keys_typed { match k { Key::Character(s) => s.chars().for_each(|c| a.online.type_key(c)), Key::Space => a.online.type_key(' '), Key::Backspace => a.online.erase(), Key::Delete => a.online.remove(), Key::Enter => act = a.online.enter(), Key::Tab | Key::ArrowDown => a.online.step(1), Key::ArrowUp => a.online.step(-1), _ => {} } } } else if screen == Screen::Random && !ctrl { let c = &mut a.screens.chooser; for k in keys_typed { match k { Key::Character(s) => s.chars().for_each(|k| c.type_key(k)), Key::Backspace => { c.seed.pop(); } _ => {} } } if k(KeyCode::Tab) { click = Some(Click::Roll) } } else if k(KeyCode::Tab) { click = match screen { Screen::Title => Some(Click::Maps), Screen::Stock => Some(Click::Random), _ => click } }
+    a.controls.read(raw, &keys, &pads, screen == Screen::Ride, a.save.settings.keys(), a.save.settings.steer()); let start = std::mem::take(&mut a.controls.pause); if (k(KeyCode::KeyP) && !matches!(screen, Screen::Random | Screen::Settings | Screen::Online)) || k(KeyCode::Escape) || start { click = match screen { Screen::Stock | Screen::Random | Screen::Settings | Screen::Online => Some(Click::Back), Screen::Ride => Some(Click::Pause), Screen::Paused => Some(Click::Resume), _ => None } } if k(KeyCode::KeyM) && !matches!(screen, Screen::Random | Screen::Online) { click = Some(Click::Sound) }
     if let Some(action) = a.screens.waiting { click = None; if keys.just_pressed(KeyCode::Escape) { a.screens.waiting = None } else if let Some(&key) = keys.get_just_pressed().find(|k| a.save.settings.clone().bind(action, **k)) { a.save.settings.bind(action, key); a.save.store(); a.screens.waiting = None } }
     click = click.or(a.demo_click.take()); if a.switching { click = None } let mut switch = None;
     let mut next = Effect::default(); let from = screen;
     if let (Some(c), Some(g)) = (click, &mut a.game) {
         let to = match c {
-            Click::Maps => { g.leave(); a.screens.bests = STOCK.iter().map(|m| a.save.best(m.code.as_ref())).collect(); Some(Screen::Stock) } Click::Back => if screen == Screen::Settings { a.save.store(); a.screens.close_settings(); None } else { Some(if screen == Screen::Random { Screen::Stock } else { Screen::Title }) },
+            Click::Maps => { g.leave(); a.screens.bests = stock().iter().map(|m| a.save.best(m.code.as_ref())).collect(); Some(Screen::Stock) } Click::Back => if screen == Screen::Settings { a.save.store(); a.screens.close_settings(); None } else if screen == Screen::Online { let b = a.online.board; a.online.leave(); Some(if b == online::Board::Maps { Screen::Stock } else { Screen::Title }) } else { Some(if screen == Screen::Random { Screen::Stock } else { Screen::Title }) },
+            Click::Online(b) => { a.online.open(b, a.map.as_ref()); Some(Screen::Online) } Click::Sheet(i) => { act = a.online.click(i); None }
             Click::Settings => { a.screens.open_settings(); None } Click::Page(p) => { a.screens.page = p; None } Click::ResetControls => { a.save.settings.reset_controls(); a.save.store(); None }
             Click::Set(row, to) => { adjust(a.screens.page, row, to.map(Change::To).unwrap_or(Change::Next), &mut a.save, &mut a.screens.waiting, &mut next); None } Click::Nudge(row, by) => { adjust(a.screens.page, row, Change::By(by), &mut a.save, &mut a.screens.waiting, &mut next); None } Click::Seed => None,
-            Click::Random => { if a.screens.chooser.seed.is_empty() { a.screens.chooser.roll() } Some(Screen::Random) } Click::Stock(i) => { switch = Some(STOCK[i].code.clone()); None }
+            Click::Random => { if a.screens.chooser.seed.is_empty() { a.screens.chooser.roll() } Some(Screen::Random) } Click::Stock(i) => { switch = Some(stock()[i].code.clone()); None }
             Click::Level(d) => { a.screens.chooser.difficulty = d; None } Click::Roll => { a.screens.chooser.roll(); None } Click::RideMap => { switch = a.screens.chooser.code().map(Some); None }
             Click::Play => { g.play(); a.screens.announce(g.ride.level.plan.name()); Some(Screen::Ride) } Click::Again | Click::Restart => { g.restart(); Some(Screen::Ride) } Click::Retry => { g.respawn(); Some(Screen::Ride) } Click::Resume => Some(Screen::Ride), Click::Pause => Some(Screen::Paused),
             Click::Sound => { a.save.muted = !a.save.muted; if let Some(s) = &a.audio { s.mute(a.save.muted) } a.save.store(); None }
@@ -102,6 +101,7 @@ fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<Key
         if next.detail { a.save.store(); let (tx, rx) = mpsc::channel(); a.load = rx; a.ready = false; pic.frame = None; load_renderer(gpu.0.clone(), gpu.1.clone(), a.save.tier(), g.ride.level.clone(), gpu.2.clone(), tx); if from == Screen::Settings { a.then = Screen::Settings } else { g.leave() } a.screens.progress = (0.1, "Warming up".into()); a.screens.go(Screen::Loading) }
         if next.window { dress(&mut window, &a.save.settings) } if let (true, Some(s)) = (next.sound, &a.audio) { s.mute(a.save.muted || testing()); s.volume(a.save.settings.volumes()) } g.shaking = a.save.settings.shake;
     }
+    match act { Some(Act::Ride(c)) if !a.switching => switch = Some(Some(c)), Some(Act::Account) => a.online.open(online::Board::Account, None), _ => {} }
     a.count.0 += 1; a.count.1 += raw; if !a.save.settings.fps { a.screens.fps = None } else if a.count.1 >= 0.5 { a.screens.fps = Some((a.count.0 as f64 / a.count.1).round() as u32); a.count = (0, 0.0) }
     if let Some(map) = switch { let (tx, rx) = mpsc::channel(); a.load = rx; a.switching = true; load_map(gpu.0.clone(), map, gpu.2.clone(), tx) }
     // --- the game itself
@@ -117,7 +117,7 @@ fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<Key
         }
         hud = Hud { time: g.time, speed: g.ride.v, lean: g.ride.lean, checkpoint: g.cp };
     } }
-    let begun = std::time::Instant::now(); a.screens.update(raw.min(0.1), cheese_ui::View { w, h, scale: sf as f64 }, &hud, a.save.best(a.map.as_ref()), &a.save, &p, &mut images, &mut nodes); if screen == Screen::Ride && a.ui_cost.len() < 5000 { a.ui_cost.push(begun.elapsed().as_secs_f64() * 1e3) }
+    let begun = std::time::Instant::now(); a.screens.update(raw.min(0.1), cheese_ui::View { w, h, scale: sf as f64 }, &hud, a.save.best(a.map.as_ref()), &a.save, &a.online, &p, &mut images, &mut nodes); if screen == Screen::Ride && a.ui_cost.len() < 5000 { a.ui_cost.push(begun.elapsed().as_secs_f64() * 1e3) }
 }
 
 #[derive(Clone, Copy)] enum Change { Next, To(u8), By(i8) }
@@ -157,9 +157,12 @@ mod demo {
             10 if s.wait > 9.0 => { shot("map-2-ride"); s.at = 11 } 10 | 11 if phase == Some(Phase::Fall) => { println!("the bot fell"); exit.write(AppExit::error()); }
             11 if scr == Screen::Win && s.wait > 1.0 => { s.report(&a); let r = &a.screens.result; println!("won in {:.1} s with {} falls; saved best {:?}", r.time, r.falls, a.save.best(a.map.as_ref())); s.next() }
             12 if s.wait > 1.5 => { shot("map-3-win"); s.next() } 13 if s.wait > 0.5 => { if let Some(g) = &mut a.game { g.pilot = None } a.demo_click = Some(Click::Maps); s.next() }
-            14 if s.wait > 0.5 => { a.demo_click = Some(Click::Stock(STOCK.iter().position(|m| m.code.is_none()).unwrap_or(0))); s.next() } 15 if scr == Screen::Ride && s.wait > 1.5 => { shot("map-4-classic"); println!("back on {}, best {:?}", a.screens.map, a.save.best(a.map.as_ref())); s.next() } 16 if s.wait > 0.8 => { a.demo_click = Some(Click::Settings); s.next() } 17 if s.wait > 0.6 => { shot("map-5-settings"); s.next() } 18 if s.wait > 0.3 => { a.demo_click = Some(Click::Page(settings::Page::Controls)); s.next() } 19 if s.wait > 0.6 => { shot("map-6-controls"); s.next() } 20 if s.wait > 0.3 => { a.demo_click = Some(Click::Quality); s.next() }
+            14 if s.wait > 0.5 => { a.demo_click = Some(Click::Stock(stock().iter().position(|m| m.code.is_none()).unwrap_or(0))); s.next() } 15 if scr == Screen::Ride && s.wait > 1.5 => { shot("map-4-classic"); println!("back on {}, best {:?}", a.screens.map, a.save.best(a.map.as_ref())); s.next() } 16 if s.wait > 0.8 => { a.demo_click = Some(Click::Settings); s.next() } 17 if s.wait > 0.6 => { shot("map-5-settings"); s.next() } 18 if s.wait > 0.3 => { a.demo_click = Some(Click::Page(settings::Page::Controls)); s.next() } 19 if s.wait > 0.6 => { shot("map-6-controls"); s.next() } 20 if s.wait > 0.3 => { a.demo_click = Some(Click::Quality); s.next() }
             21 if scr == Screen::Loading => s.next(), 22 if scr == Screen::Settings => s.next(), 23 if s.wait > 2.0 => { shot("map-7-detail"); println!("detail is now {}", a.save.quality); s.next() } 24 if s.wait > 0.3 => { a.demo_click = Some(Click::Set(4, None)); s.next() } 25 if s.wait > 0.3 => { keys.press(KeyJ); s.next() }
-            26 if s.wait > 0.3 => { keys.release(KeyJ); println!("hop is now on {}", a.save.settings.key_label(4)); shot("map-8-key"); s.next() } 27 if s.wait > 0.3 => { a.demo_click = Some(Click::Back); s.next() } 28 if s.wait > 0.8 => { exit.write(AppExit::Success); } _ => {}
+            26 if s.wait > 0.3 => { keys.release(KeyJ); println!("hop is now on {}", a.save.settings.key_label(4)); shot("map-8-key"); s.next() } 27 if s.wait > 0.3 => { a.demo_click = Some(Click::Back); s.next() } 28 if s.wait > 0.8 => { a.demo_click = Some(Click::Online(online::Board::Account)); s.next() } 29 if s.wait > 0.3 => { a.demo_click = Some(Click::Sheet(1)); s.next() }
+            30 if s.wait > 0.3 => { let name = format!("Demo{}", std::process::id()); for c in name.chars() { a.online.type_key(c) } a.online.step(1); for c in "long enough".chars() { a.online.type_key(c) } s.next() } 31 if s.wait > 0.5 => { shot("map-9-signup"); s.next() } 32 if s.wait > 0.3 => { a.demo_click = Some(Click::Sheet(11)); s.next() } 33 if s.wait > 2.0 => { shot("map-a-account"); s.next() }
+            34 if s.wait > 0.3 => { a.demo_click = Some(Click::Online(online::Board::Maps)); s.next() } 35 if s.wait > 1.0 => { a.demo_click = Some(Click::Sheet(2)); s.next() } 36 if s.wait > 0.3 => { a.online.open(online::Board::Maps, code.parse().ok().as_ref()); a.demo_click = Some(Click::Sheet(2)); s.next() } 37 if s.wait > 1.5 => { a.demo_click = Some(Click::Sheet(2)); s.next() } 38 if s.wait > 0.3 => { a.online.step(1); for c in "Demo's map".chars() { a.online.type_key(c) } a.demo_click = Some(Click::Sheet(11)); s.next() }
+            39 if s.wait > 2.0 => { shot("map-b-shared"); s.next() } 40 if s.wait > 0.3 => { a.demo_click = Some(Click::Sheet(0)); s.next() } 41 if s.wait > 1.5 => { shot("map-c-online"); let r = a.online.rows(); println!("online maps: {:?}", r.iter().map(|r| format!("{}: {}", r.label, r.value)).collect::<Vec<_>>()); s.next() } 42 if s.wait > 0.3 => { a.demo_click = Some(Click::Sheet(3)); s.next() } 43 if scr == Screen::Ride => { println!("riding {} from the online list", a.screens.map); exit.write(AppExit::Success); } _ => {}
         } } else { match s.at {
             0 if scr == Screen::Loading && time.elapsed_secs_f64() > 0.3 => { shot("1-loading"); s.at = 1 } 1 if scr == Screen::Title => { s.at = 2; s.wait = 0.0; s.ready = time.elapsed_secs_f64() } 2 if s.wait > 2.0 => { shot("2-title"); s.at = 3 } 3 if s.wait > 2.5 => { keys.press(Enter); s.at = 4 } 4 => { keys.release(Enter); keys.press(KeyW); s.at = 5; s.ms.clear() }
             5 if s.wait > 4.2 => { shot("3-ride"); keys.press(Space); s.at = 6 } 6 if s.wait > 4.4 => { keys.release(Space); keys.press(KeyD); s.at = 7 } 7 if scr == Screen::Ride && phase == Some(Phase::Fall) => { s.wait = 0.0; s.at = 8 } 8 if s.wait > 0.5 => { shot("4-crash"); keys.release(KeyD); keys.release(KeyW); s.at = 9 }
