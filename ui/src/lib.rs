@@ -61,6 +61,8 @@ impl View {
     pub fn slider(self, i: usize) -> Rect { let r = self.setting(i); Rect { x: r.x + r.w * 0.48, y: r.y, w: r.w * 0.36, h: r.h } }
     /// Opens the settings; beside the corner button.
     pub fn gear(self) -> Rect { let c = self.corner(); Rect { x: c.x - 74.0, ..c } }
+    /// The button for a new version: above the name of the game, or next to the other buttons when there is no room.
+    pub fn news(self) -> Rect { let (w, h) = if self.big() { (340.0, 66.0) } else { (290.0, 56.0) }; Rect { x: if self.title_top() < 100.0 { self.person().x - w - 14.0 } else { self.left() }, y: 16.0, w, h } }
     pub fn person(self) -> Rect { let c = self.gear(); Rect { x: c.x - 74.0, ..c } }
     pub fn corner(self) -> Rect { Rect { x: self.w - 76.0, y: 16.0, w: 60.0, h: 62.0 } }
 }
@@ -142,6 +144,7 @@ impl Ui {
     /// The square button in the corner.
     pub fn corner(&self, v: View, icon: Icon, t: Touch) -> Sprite { self.square(v, v.corner(), icon, t) }
     pub fn gear(&self, v: View, t: Touch) -> Sprite { self.square(v, v.gear(), Icon::Sliders, t) }
+    pub fn news(&self, v: View, label: &str, t: Touch) -> Sprite { self.block(v, v.news(), Look::Cheese, Icon::Again, label, "", t, false) }
     pub fn person(&self, v: View, t: Touch) -> Sprite { self.square(v, v.person(), Icon::Person, t) }
     fn square(&self, v: View, r: Rect, icon: Icon, t: Touch) -> Sprite {
         let depth = 7.0; let y = r.y + match t { Touch::Down => 5.0, Touch::Hover => -1.0, Touch::Idle => 0.0 }; let h = r.h - depth; let foot = r.y + r.h; let k = 30.0 / 24.0; let at = |dy: f64, c: &str| format!(r#"<g transform="translate({} {}) scale({k})">{}</g>"#, n(r.x + (r.w - 30.0) / 2.0), n(y + (h - 30.0) / 2.0 + dy), icon.art(c)); let [light, face, low, side] = Look::Blue.colours();

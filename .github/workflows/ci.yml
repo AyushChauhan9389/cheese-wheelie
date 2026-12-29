@@ -34,16 +34,18 @@ jobs:
             . -> target
             . -> target-ship
       - run: cargo test
-      # the repository variable CHEESE_SERVER is the address that goes into the game; without it there is no zip and no release
+      # the repository variable CHEESE_SERVER is the address that goes into the game; without it there is no installer and no release
       - if: vars.CHEESE_SERVER != ''
-        run: python tools/bundle.py
+        run: |
+          choco install innosetup --no-progress -y
+          python tools/bundle.py
         env:
           CHEESE_SERVER: ${{ vars.CHEESE_SERVER }}
       - if: vars.CHEESE_SERVER != ''
         uses: actions/upload-artifact@v4
         with:
-          name: windows-zip
-          path: dist/*.zip
+          name: windows-installer
+          path: dist/release/
           compression-level: 0
           if-no-files-found: error
   release:
@@ -56,9 +58,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: windows-zip
+          name: windows-installer
       - name: The tag must match the version in Cargo.toml
-        run: test -f "Cheese-Wheelie-${GITHUB_REF_NAME#v}-Windows.zip"
-      - run: gh release create "$GITHUB_REF_NAME" *.zip --title "Cheese Wheelie ${GITHUB_REF_NAME#v}" --generate-notes
+        run: test -f "Cheese-Wheelie-${GITHUB_REF_NAME#v}-Setup.exe"
+      - run: gh release create "$GITHUB_REF_NAME" *-Setup.exe update.json --title "Cheese Wheelie ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

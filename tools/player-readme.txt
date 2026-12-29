@@ -2,12 +2,11 @@ CHEESE WHEELIE
 Stay on the cheese. Don't look down.
 
 HOW TO START
-1. Unzip the folder.
-2. Open "Cheese Wheelie.exe". The first time it downloads its files and maps
-   (about 15 MB), so you need the internet for that.
+Open Cheese Wheelie from the Start menu or the desktop.
 
-Windows may say "Windows protected your PC", because the game is new and not
-signed. Click "More info", then "Run anyway".
+UPDATES
+When there is a new version, the title screen shows an Update button. One click
+installs it and opens the game again. Nothing is updated without asking.
 
 CONTROLS (change them in Settings)
 W / S ........ roll / brake
@@ -28,9 +27,8 @@ YOU NEED
 Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 or Vulkan.
 If the game says it can't start, update the graphics driver first.
 
-Your best times and settings are kept in %APPDATA%\Cheese Wheelie, and
-downloaded files in %LOCALAPPDATA%\Cheese Wheelie. To remove the game, delete
-this folder and those two.
+Your best times and settings are kept in %APPDATA%\Cheese Wheelie, also when you
+remove the game. You can remove it in Windows under Settings > Apps.
 
 CREDITS
 Mouse model based on "Street Rat" and sky photo from Poly Haven (CC0).

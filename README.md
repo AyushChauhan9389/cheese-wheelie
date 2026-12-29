@@ -10,7 +10,7 @@ A mouse balancing on a wheel of cheese, above the clouds. A native desktop game 
 ## Commands
 - Play: `CHEESE_SERVER=http://127.0.0.1:8080 cargo run`, with the server from the private repo running; debug builds take pictures and models from `assets/`
 - Test: `cargo test`, and `cargo test --release --manifest-path core/Cargo.toml` for the maps, bots and obstacles
-- Zip for players: `python tools/bundle.py`
+- Installer for players: `python tools/bundle.py`, with [Inno Setup](https://jrsoftware.org/isinfo.php)
 
 Maps come from codes such as `HARD-K7QF2M`. If the generator changes, raise `VERSION` in `core/src/generate.rs`.
 
@@ -23,4 +23,4 @@ Maps and accounts come from the server, pictures and models from a bucket. After
 The bucket must allow public reading. Its address goes into `ASSETS_URL` on the server, and the server's address into this repository's variable `CHEESE_SERVER`.
 
 ## Releasing
-Raise `version` in `Cargo.toml`, commit, then push a matching tag such as `v0.2.0`. GitHub runs every test, builds the Windows zip and publishes it as a release.
+Raise `version` in `Cargo.toml`, commit, then push a matching tag such as `v0.2.0`. GitHub runs every test, builds the installer and publishes it as a release. Installed games then offer it on their title screen.

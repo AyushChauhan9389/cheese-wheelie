@@ -1,5 +1,5 @@
 //! Everything that comes from the server or the bucket: game files, maps, accounts. What was downloaded once is kept.
-use cheese_core::{generate::{MapCode, VERSION}, level::Level, stock::{Stock, from_above}}; use cheese_ui::{Icon, Look}; use serde::{Deserialize, Serialize, de::DeserializeOwned}; use sha2::{Digest, Sha256}; use std::{path::{Path, PathBuf}, sync::{Arc, LazyLock, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, time::Duration};
+use cheese_core::{generate::{MapCode, VERSION, generate}, level::Level, stock::{STOCK, Stock, from_above}}; use cheese_ui::{Icon, Look}; use serde::{Deserialize, Serialize, de::DeserializeOwned}; use sha2::{Digest, Sha256}; use std::{path::{Path, PathBuf}, sync::{Arc, LazyLock, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, time::Duration};
 
 /// Built into the game; the variable of the same name overrides it for testing.
 fn server() -> Result<String, String> {
@@ -7,7 +7,8 @@ fn server() -> Result<String, String> {
     if s.starts_with("https://") || s.starts_with("http://127.0.0.1:") { Ok(s.trim_end_matches('/').into()) } else { Err("The server address is not secure".into()) }
 }
 const NO_SERVER: &str = "Can't reach the server";
-static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build()).build().into());
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).tls_config(tls()).build().into());
+pub fn tls() -> ureq::tls::TlsConfig { ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build() }
 /// Status and body.
 fn fetch(method: &str, url: &str, token: &str, body: Option<serde_json::Value>) -> Result<(u16, Vec<u8>), String> {
     let auth = |r: ureq::http::request::Builder| if token.is_empty() { r } else { r.header("Authorization", format!("Bearer {token}")) }; let r = auth(ureq::http::Request::builder().method(method).uri(url));
@@ -21,7 +22,7 @@ fn ask(method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -
 }
 fn json<T: DeserializeOwned>(b: Vec<u8>) -> Result<T, (u16, String)> { serde_json::from_slice(&b).map_err(|_| (0, "The server's answer makes no sense".into())) }
 
-fn cache() -> Result<PathBuf, String> { ["LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"].iter().find_map(|k| std::env::var_os(k)).map(|d| PathBuf::from(d).join("Cheese Wheelie")).ok_or("There is nowhere to keep the game's files".into()) }
+pub fn cache() -> Result<PathBuf, String> { ["LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"].iter().find_map(|k| std::env::var_os(k)).map(|d| PathBuf::from(d).join("Cheese Wheelie")).ok_or("There is nowhere to keep the game's files".into()) }
 /// Written aside first: a crash cannot leave half a file.
 fn keep(p: &Path, bytes: &[u8]) -> Result<(), String> { let tmp = p.with_extension("part"); std::fs::create_dir_all(p.parent().expect("a file has a folder")).and_then(|_| std::fs::write(&tmp, bytes)).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("Can't save the game's files: {e}")) }
 
@@ -32,15 +33,17 @@ pub fn assets() -> PathBuf { ASSETS.get().expect("the files are ready").clone() 
 /// The folder is named after the whole list, so a new version of the game never mixes with an old one.
 fn get_assets(step: &(dyn Fn(f64) + Sync)) -> Result<PathBuf, String> {
     if cfg!(debug_assertions) && std::env::var_os("CHEESE_DOWNLOAD").is_none() { return Ok(concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into()) }
-    let list = include_str!("../assets.json"); let files: Vec<File> = serde_json::from_str(list).expect("a good list"); let dir = cache()?.join(format!("files-{}", &hex(list.as_bytes())[..12]));
-    let missing: Vec<&File> = files.iter().filter(|f| std::fs::metadata(dir.join(&f.path)).map_or(true, |m| m.len() != f.size)).collect(); if missing.is_empty() { return Ok(dir) }
+    let list = include_str!("../assets.json"); let files: Vec<File> = serde_json::from_str(list).expect("a good list"); let has = |dir: &Path, f: &File| std::fs::metadata(dir.join(&f.path)).is_ok_and(|m| m.len() == f.size);
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("assets"))) && files.iter().all(|f| has(&d, f)) { return Ok(d) } // installed with the game
+    let dir = cache()?.join(format!("files-{}", &hex(list.as_bytes())[..12]));
+    let missing: Vec<&File> = files.iter().filter(|f| !has(&dir, f)).collect(); if missing.is_empty() { return Ok(dir) }
     #[derive(Deserialize)] struct Config { assets: String } let bucket = json::<Config>(ask("GET", "/v1/config", "", None).map_err(|e| e.1)?).map_err(|e| e.1)?.assets; let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|s| { let all: Vec<_> = (0..6).map(|_| s.spawn(|| { while let Some(f) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
         let (status, bytes) = fetch("GET", &format!("{bucket}/assets/{}", f.sha256), "", None)?; if status != 200 || hex(&bytes) != f.sha256 { return Err("A game file arrived damaged".to_string()) }
         keep(&dir.join(&f.path), &bytes)?; step((done.fetch_add(1, Ordering::Relaxed) + 1) as f64 / missing.len() as f64) } Ok(()) })).collect(); all.into_iter().try_for_each(|t| t.join().expect("no panic")) })?;
     Ok(dir)
 }
-fn hex(b: &[u8]) -> String { Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect() }
+pub fn hex(b: &[u8]) -> String { Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect() }
 
 static OFFICIAL: OnceLock<(Vec<Stock>, Vec<Arc<Level>>)> = OnceLock::new();
 /// The 20 official maps. Only after `prepare`.
@@ -49,10 +52,12 @@ fn read_official(b: &[u8]) -> Option<(Vec<Stock>, Vec<Arc<Level>>)> {
     #[derive(Deserialize)] struct One { name: String, code: String, layout: Level } let all: Vec<One> = serde_json::from_slice(b).ok()?; if all.len() != 20 || !all.iter().any(|m| m.code == "CLASSIC") || !all.iter().all(|m| m.layout.usable()) { return None }
     Some(all.into_iter().map(|m| { let code = m.code.parse::<MapCode>().ok(); (Stock { name: m.name, difficulty: code.as_ref().map(|c| c.difficulty).unwrap_or_default(), mood: m.layout.look.mood, plan: m.layout.plan, path: from_above(&m.layout), code }, Arc::new(m.layout)) }).unzip())
 }
+/// Made on this computer, exactly as the server would: for a first start without the internet.
+fn own_official() -> (Vec<Stock>, Vec<Arc<Level>>) { STOCK.iter().map(|m| (Stock { name: m.name.clone(), difficulty: m.difficulty, code: m.code.clone(), mood: m.mood, plan: m.plan, path: m.path.clone() }, cheese_core::stock::level(m.code.as_ref()))).unzip() }
 /// Gets whatever this computer does not have yet, trying until it works. Tells how far it is and what it is doing.
 pub fn prepare(tell: &(dyn Fn(f64, &str) + Sync)) {
     let get = || -> Result<(), String> {
-        if OFFICIAL.get().is_none() { let p = cache()?.join(format!("maps/official-{VERSION}.json")); let maps = match std::fs::read(&p).ok().and_then(|b| read_official(&b)) { Some(m) => m, None => { tell(0.02, "Fetching the maps"); let b = ask("GET", &format!("/v1/official?version={VERSION}"), "", None).map_err(|e| e.1)?; let m = read_official(&b).ok_or("The server's maps make no sense")?; keep(&p, &b)?; m } }; let _ = OFFICIAL.set(maps); }
+        if OFFICIAL.get().is_none() { let p = cache()?.join(format!("maps/official-{VERSION}.json")); let maps = match std::fs::read(&p).ok().and_then(|b| read_official(&b)) { Some(m) => m, None => { tell(0.02, "Fetching the maps"); match ask("GET", &format!("/v1/official?version={VERSION}"), "", None).ok().and_then(|b| Some((read_official(&b)?, b))) { Some((m, b)) => { let _ = keep(&p, &b); m } None => own_official() } } }; let _ = OFFICIAL.set(maps); }
         let _ = ASSETS.set(get_assets(&|k| tell(0.02 + 0.08 * k, &format!("Downloading the game's files, {:.0}%", k * 100.0)))?); Ok(())
     };
     while let Err(e) = get() { eprintln!("{e}"); tell(0.02, &format!("{e}. Trying again...")); std::thread::sleep(Duration::from_secs(4)) }
@@ -61,7 +66,7 @@ pub fn prepare(tell: &(dyn Fn(f64, &str) + Sync)) {
 pub fn level(code: Option<&MapCode>) -> Result<Arc<Level>, &'static str> {
     if let Some(i) = stock().iter().position(|m| m.code.as_ref() == code) { return Ok(OFFICIAL.get().expect("the maps are ready").1[i].clone()) } let code = code.expect("Classic is official");
     let p = cache().map_err(|_| NO_SERVER)?.join(format!("maps/{VERSION}-{code}.json")); if let Some(l) = std::fs::read(&p).ok().and_then(|b| Level::read(&b)) { return Ok(Arc::new(l)) }
-    let b = ask("GET", &format!("/v1/layout?code={code}&version={VERSION}"), "", None).map_err(|(s, _)| if s == 429 { "Too many new maps, wait a little" } else { NO_SERVER })?; let l = Level::read(&b).ok_or("That map is damaged")?; let _ = keep(&p, &b); Ok(Arc::new(l))
+    let b = match ask("GET", &format!("/v1/layout?code={code}&version={VERSION}"), "", None) { Ok(b) => b, Err(_) => return Ok(Arc::new(generate(code))) }; let l = Level::read(&b).ok_or("That map is damaged")?; let _ = keep(&p, &b); Ok(Arc::new(l))
 }
 
 #[derive(Serialize, Deserialize, Clone)] struct Account { token: String, username: String, /** shown until the player leaves the screen, never kept */ #[serde(skip_serializing, default)] recovery_code: Option<String> }
@@ -135,6 +140,7 @@ fn maps(list: &str, token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u1
 fn mine(token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { maps("mine", token, before) }
 
 #[cfg(test)] mod tests { use super::*;
+    #[test] fn official_maps_without_the_server() { let (m, l) = own_official(); assert_eq!((m.len(), l.len()), (20, 20)); assert!(m.iter().any(|m| m.code.is_none()) && l.iter().all(|l| l.usable())) }
     #[test] fn every_file_of_the_game_is_on_the_list() { let files: Vec<File> = serde_json::from_str(include_str!("../assets.json")).unwrap(); assert!(files.len() > 20); for f in &files { let b = std::fs::read(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).join(&f.path)).unwrap(); assert_eq!((hex(&b), b.len() as u64), (f.sha256.clone(), f.size), "{}: run tools/assets.py", f.path) } }
     #[test] fn typing_moves_between_lines_and_hides_the_password() { let mut o = Online::default(); for c in "An na<_1".chars() { o.type_key(c) } o.step(1); for c in "se cret&".chars() { o.type_key(c) } let r = o.rows(); assert_eq!((r[0].value.as_str(), r[1].value.as_str()), ("Anna_1", "********_")); assert_eq!(o.text[1], "se cret&"); o.leave(); assert!(o.text[1].is_empty()) }
 }
