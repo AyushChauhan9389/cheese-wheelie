@@ -88,3 +88,9 @@ fn stock_maps_cover_every_obstacle_and_mood() {
     for id in ["slider", "cracked", "sweep", "pad", "belt", "yard", "windy", "spiral", "step", "crest", "girder", "plank", "ramp", "bend", "range", "slick", "flip", "push"] { assert!(has(id), "no stock map has a {id}") } assert!(maps.iter().any(|l| !l.turntables.is_empty()));
     for m in [Mood::Day, Mood::Dawn, Mood::Sunset, Mood::Overcast, Mood::Night] { assert!(STOCK.iter().any(|s| s.mood == m), "no stock map at {m:?}") }
 }
+/// What the server sends is exactly what was generated.
+#[test]
+fn layouts_survive_the_trip() {
+    for m in STOCK.iter() { let l = stock::level(m.code.as_ref()); let sent = serde_json::to_string(&*l).unwrap(); let got = Level::read(sent.as_bytes()).expect("usable"); assert_eq!(serde_json::to_string(&got).unwrap(), sent, "{}", m.name); assert_eq!(format!("{:?}{:?}{:?}", got.surfaces, got.route, got.rollers), format!("{:?}{:?}{:?}", l.surfaces, l.route, l.rollers)) }
+    assert!(Level::read(b"{}").is_none());
+}

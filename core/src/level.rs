@@ -2,6 +2,7 @@
 //! 1 unit = 10 cm, Y up. heading 0 faces -Z, positive turns right.
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::{Arc, LazyLock};
+use serde::{Deserialize, Deserializer, Serialize};
 
 pub const WHEEL_R: f64 = 0.55;
 pub const WHEEL_HW: f64 = 0.17;
@@ -14,10 +15,10 @@ pub const LOG_LENGTH: f64 = 6.1;
 pub const BOB_R: f64 = 0.42;
 pub const BOB_HALF_THICK: f64 = 0.6;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mat { Wood, Metal }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Box { length: f64, heading: f64, top: f64 },
     Ramp { length: f64, heading: f64, y0: f64, y1: f64 },
@@ -25,7 +26,7 @@ pub enum Kind {
     Arc { radius: f64, h0: f64, turn: f64, top: f64, rise: f64 },
 }
 /// How the top of a deck is made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Style { Boards, Plank, Grate, Plates { across: usize, along: usize, chequered: bool }, HalfGrate, Girder, /// old boards about to give way
     Cracked, /// a spring pad
     Pad, /// only the frame: the belt itself moves
@@ -34,7 +35,7 @@ pub enum Style { Boards, Plank, Grate, Plates { across: usize, along: usize, che
     Block, /// smooth and brightly painted
     Painted }
 /// What a deck does besides lying there.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Motion { #[default] Still, /// back and forth along `dir`
     Slide { dir: [f64; 2], amp: f64, period: f64, phase: f64 }, /// carries whatever stands on it along its heading
     Belt { speed: f64 }, /// falls `hold` seconds after the first touch
@@ -48,10 +49,10 @@ pub const FLIP_TURN: f64 = 0.6; pub const FLIP_WARN: f64 = 0.9;
 /// Fastest a side pusher moves.
 pub const DRIFT_MAX: f64 = 1.9;
 /// Rope railings and lantern posts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rail { None, Start, Sides, Finish }
-#[derive(Clone, Copy, Debug)]
-pub struct Surface { pub id: &'static str, pub motion: Motion, pub style: Style, pub rail: Rail, pub mat: Mat, pub x: f64, pub z: f64, pub width: f64, pub thick: f64, pub kind: Kind }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Surface { #[serde(deserialize_with = "known")] pub id: Name, pub motion: Motion, pub style: Style, pub rail: Rail, pub mat: Mat, pub x: f64, pub z: f64, pub width: f64, pub thick: f64, pub kind: Kind }
 impl Surface {
     pub fn heading(&self) -> f64 { match self.kind { Kind::Box { heading, .. } | Kind::Ramp { heading, .. } => heading, Kind::Arc { h0, .. } => h0 } }
     /// How far a sliding deck is from its middle position.
@@ -68,13 +69,13 @@ impl Surface {
     } }
 }
 /// A beam turning low over a deck, to be hopped over. Angles run from +X towards +Z.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Sweeper { pub x: f64, pub z: f64, pub top: f64, pub length: f64, pub omega: f64, pub phase: f64 }
 impl Sweeper { pub fn angle(&self, t: f64) -> f64 { self.phase + self.omega * t } }
 pub const BARREL_R: f64 = 0.36; pub const BARREL_H: f64 = 1.15; // a hop is 1.05 high
 pub const SWEEP_H: f64 = 0.30; pub const SWEEP_R: f64 = 0.08;
 /// Blows across the course in gusts. `heading` is where the wind goes; the fan stands `back` behind the middle of its zone.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Fan { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub half: f64, pub back: f64, pub force: f64, pub period: f64, pub phase: f64 }
 impl Fan {
     /// 0 to 1: calm for a moment, then a gust.
@@ -85,10 +86,10 @@ impl Fan {
     }
 }
 /// Scenery only: the wheel can never reach it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Balloon { pub at: [f64; 3], pub silk: usize, pub turn: f64 }
 /// Lobs a blob of soft cheese across the course every `period` seconds. `heading` is where it shoots; the blob comes down `reach` away.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Cannon { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub reach: f64, pub speed: f64, pub period: f64, pub phase: f64 }
 pub const BLOB_R: f64 = 0.28; pub const MUZZLE: f64 = 0.8;
 impl Cannon {
@@ -98,22 +99,22 @@ impl Cannon {
     pub fn blob(&self, t: f64) -> Option<[f64; 3]> { let k = self.age(t) * self.speed / self.reach; (k < 1.0).then(|| { let (s, c) = self.heading.sin_cos(); let d = k * self.reach; [self.x + s * d, self.top + MUZZLE * (1.0 - k) + 2.4 * k * (1.0 - k), self.z - c * d] }) }
 }
 /// What kind of place a course is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Plan { /// narrow decks in single file
     #[default] Trail, /// wide slopes upwards, under fire from above
     Climb, /// wide slopes downwards, chased from behind
     Rush }
 impl Plan { pub fn name(self) -> &'static str { match self { Plan::Trail => "Cheese Trail", Plan::Climb => "Cannon Climb", Plan::Rush => "Fondue Rush" } } }
 /// A springy post that throws the wheel back.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Bumper { pub x: f64, pub z: f64, pub top: f64 }
 pub const BUMPER_R: f64 = 0.36; pub const BUMPER_H: f64 = 0.95;
 /// A solid box on a slope. `along` and `across` are half sizes, `base` is the ground under its middle and `rise` the slope of that ground.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Block { pub x: f64, pub z: f64, pub heading: f64, pub along: f64, pub across: f64, pub base: f64, pub rise: f64, pub h: f64, /// a padded side wall: 1 or -1 is the side the course is on, seen along `heading`; 0 for a block that is crashed into
     pub wall: f64 }
 /// Sends cheese balls rolling over a slope. Distances run from the slope's edge at (`x`, `z`) along `heading`; lanes are offsets to the right.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Roller { pub x: f64, pub z: f64, pub heading: f64, /// where the muzzle is: along, to the right, and height above the slope's edge
     pub muzzle: [f64; 3], pub top: f64, pub speed: f64, pub gain: f64, pub period: f64, pub phase: f64, /// offset, and how far a ball gets in that lane; from left to right
     pub lanes: Vec<[f64; 2]>, /// how many guns take turns over the lanes, and which of them this is
@@ -146,41 +147,52 @@ impl Roller {
     }
 }
 /// Sticky cheese on a deck.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Puddle { pub x: f64, pub z: f64, pub top: f64, pub r: f64 }
 /// The time of day and the paint, so that courses do not all look alike.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mood { #[default] Day, Dawn, Sunset, Overcast, Night }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Look { pub mood: Mood, /// trim paint
     pub paint: [f64; 3], /// multiplies the colour of the boards
     pub wood: [f64; 3], /// the wide painted slopes
     pub floor: [f64; 3] }
 impl Default for Look { fn default() -> Self { Look { mood: Mood::Day, paint: [0.80, 0.785, 0.74], wood: [1.0; 3], floor: [0.10, 0.42, 0.50] } } }
-#[derive(Clone, Copy, Debug)]
-pub struct Turntable { pub id: &'static str, pub mat: Mat, pub x: f64, pub z: f64, pub top: f64, pub radius: f64, pub omega: f64 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Turntable { #[serde(deserialize_with = "known")] pub id: Name, pub mat: Mat, pub x: f64, pub z: f64, pub top: f64, pub radius: f64, pub omega: f64 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Pendulum { pub x: f64, pub z: f64, pub heading: f64, pub pivot_y: f64, pub length: f64, pub amp: f64, pub period: f64, pub phase: f64 }
 impl Pendulum {
     pub fn angle(&self, t: f64) -> f64 { self.amp * ((2.0 * PI * t) / self.period + self.phase).sin() }
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Spot { pub x: f64, pub y: f64, pub z: f64, pub heading: f64 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, /// solid things that are drawn as part of something else: ropes (as side walls), fans and gun platforms
     pub solids: Vec<Block>, pub rollers: Vec<Roller>, pub cannons: Vec<Cannon>, pub puddles: Vec<Puddle>, pub balloons: Vec<Balloon>, pub look: Look, pub checkpoints: Vec<Spot>, pub finish: Spot, /// Everything upright that the wheel can hit: railing and lantern posts, worked out from the surfaces, then barrels.
     pub posts: Vec<Pole>, /// the original course lets the wheel through railing posts, and its rides depend on it
     pub solid_posts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
     pub route: Vec<Step> }
 /// `half`: room needed to each side. `at`: distance from the start.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Step { pub x: f64, pub z: f64, pub half: f64, pub at: f64, /// the sliding deck it is on
     pub on: Option<usize> }
 impl Level { /// Where a point of the route is at some moment.
     /// Height of the fixed decks and slopes under a point, without anything standing on them.
     pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.surfaces.iter().filter_map(|s| { let (Kind::Box { length, heading, .. } | Kind::Ramp { length, heading, .. }) = s.kind else { return None }; let (sn, c) = heading.sin_cos(); let (dx, dz) = (x - s.x, z - s.z); let (f, r) = (dx * sn - dz * c, dx * c + dz * sn); if f.abs() > length / 2.0 + 0.01 || r.abs() > s.width / 2.0 { return None } Some(match s.kind { Kind::Ramp { y0, y1, .. } => y0 + (y1 - y0) * (f / length + 0.5), Kind::Box { top, .. } => top, Kind::Arc { .. } => return None }) }).max_by(f64::total_cmp) }
     pub fn spot(&self, s: &Step, t: f64) -> [f64; 2] { let o = s.on.map_or([0.0; 2], |i| self.surfaces[i].offset(t)); [s.x + o[0], s.z + o[1]] } }
+/// Under a name of its own, so that serde does not try to borrow it from the text it reads.
+type Name = &'static str;
+/// The names of decks only matter to tests and reports, so an unknown one is no problem.
+fn known<'d, D: Deserializer<'d>>(d: D) -> Result<&'static str, D::Error> {
+    const NAMES: [&str; 42] = ["belt", "bend", "bend1", "bend2", "cracked", "crest", "deck", "deck1", "deck10", "deck11", "deck2", "deck3", "deck4", "deck5", "deck6", "deck7", "deck8", "deck8b", "deck9", "disc", "drumA", "drumB", "finish", "flip", "girder", "landing", "pad", "plank", "plank1", "push", "ramp", "range", "slick", "slider", "slope", "spin", "spiral", "start", "step", "sweep", "windy", "yard"];
+    let s = String::deserialize(d)?; Ok(NAMES.into_iter().find(|n| *n == s).unwrap_or("deck"))
+}
+impl Level { /// A course as sent by the server. None if it is damaged in a way that would crash the game.
+    pub fn read(json: &[u8]) -> Option<Level> { serde_json::from_slice::<Level>(json).ok().filter(Level::usable) }
+    pub fn usable(&self) -> bool { self.surfaces.len() > 1 && self.route.len() > 1 && !self.checkpoints.is_empty() && self.route.iter().all(|s| s.on.is_none_or(|i| i < self.surfaces.len())) && self.rollers.iter().all(|r| !r.lanes.is_empty() && r.period > 0.0 && r.guns > 0) && self.cannons.iter().all(|c| c.period > 0.0 && c.speed > 0.0 && c.reach > 0.0) }
+}
 
 /// Lays a course piece by piece from where the last one ended.
 pub(crate) struct Cursor { pub x: f64, pub z: f64, pub h: f64, pub at: f64, pub l: Level }
@@ -314,5 +326,5 @@ pub fn classic(solid: bool) -> Level {
 }
 
 /// An upright cylinder the wheel can hit; `pos` is its middle.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Pole { pub pos: [f64; 3], pub r: f64, pub h: f64, pub barrel: bool }

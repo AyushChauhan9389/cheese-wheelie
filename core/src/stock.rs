@@ -18,7 +18,8 @@ pub static STOCK: LazyLock<Vec<Stock>> = LazyLock::new(|| NAMES.iter().flat_map(
 /// The course for a code; None is the original one.
 pub fn level(code: Option<&MapCode>) -> Arc<Level> { code.map_or_else(|| CLASSIC.clone(), |c| Arc::new(generate(c))) }
 
-fn from_above(l: &Level) -> Vec<[f64; 2]> {
+/// The line on a map card.
+pub fn from_above(l: &Level) -> Vec<[f64; 2]> {
     let (a, b) = (l.route[0], l.route[l.route.len() - 1]); let (s, c) = (b.z - a.z).atan2(b.x - a.x).sin_cos();
     l.route.iter().step_by(2).chain([&b]).map(|p| { let (x, z) = (p.x - a.x, p.z - a.z); [x * c + z * s, z * c - x * s] }).collect()
 }
