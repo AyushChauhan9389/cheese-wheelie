@@ -62,6 +62,11 @@ fn sound(c: &MapCode, l: Level) {
 #[test] fn normal_maps_are_sound() { each(Difficulty::Normal, 10_000, sound) }
 #[test] fn hard_maps_are_sound() { each(Difficulty::Hard, 10_000, sound) }
 
+/// The bot may wait for things that move, but a way that is really shut has to count as one.
+#[test] fn the_bot_does_not_hide_a_dead_end() {
+    let mut l = generate(&"EASY-CHEDDAR".parse().unwrap()); let i = l.route.iter().position(|s| s.at > 34.0).unwrap(); let (a, b) = (l.route[i], l.route[i + 1]); let heading = (b.x - a.x).atan2(a.z - b.z);
+    l.blocks.push(Block { x: a.x, z: a.z, heading, along: 0.3, across: 4.0, base: 0.0, rise: 0.0, h: 2.0, wall: 0.0 }); let r = bot::ride(&Arc::new(l), 4); assert!(!r.finished && r.at < 36.0, "{r:?}"); assert_eq!(r.trouble.last().map(|t| t.1), Some(None), "{r:?}");
+}
 fn finishable(d: Difficulty) { each(d, 60, |c, l| { let r = bot::ride(&Arc::new(l), 4); assert!(r.finished, "{c}: {r:?}") }) }
 #[test] fn bot_finishes_easy() { finishable(Difficulty::Easy) }
 #[test] fn bot_finishes_normal() { finishable(Difficulty::Normal) }
