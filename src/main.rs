@@ -37,7 +37,16 @@ fn dress(w: &mut Window, s: &settings::Settings) {
     w.present_mode = if s.vsync && !asked("--no-vsync") { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync }; w.desired_maximum_frame_latency = std::num::NonZeroU32::new(if s.low_latency { 1 } else { 2 });
 }
 
+/// Shipped games have no console, so a stop would go unnoticed: say it, and keep a note of where it happened.
+fn watch_for_stops() {
+    let usual = std::panic::take_hook(); std::panic::set_hook(Box::new(move |why| {
+        usual(why); let note = online::cache().ok().map(|d| d.join("crash.txt")); if let Some(p) = &note { let _ = std::fs::create_dir_all(p.parent().expect("a file has a folder")).and_then(|_| std::fs::write(p, format!("Cheese Wheelie {}\n{why}\n", env!("CARGO_PKG_VERSION")))); }
+        static TOLD: std::sync::Once = std::sync::Once::new(); if !testing() { TOLD.call_once(|| tell(&format!("Cheese Wheelie ran into a problem. If it closes, please start it again.\n\nA note of what happened is in {}", note.map_or("no file".into(), |p| p.display().to_string())))) }
+    }))
+}
+
 fn main() {
+    watch_for_stops();
     if let Err(why) = bevy::tasks::block_on(cheese_render::needs::check()) { tell(&format!("Cheese Wheelie can't start on this computer.\n\n{why}\n\nUpdating the graphics driver may help.")); std::process::exit(1) }
     let shared = Shared::default(); let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some({ let mut w = Window { title: "Cheese Wheelie".into(), visible: !testing(), focused: !testing(), skip_taskbar: testing(), resolution: WindowResolution::new(1280, 720), resize_constraints: WindowResizeConstraints { min_width: 800.0, min_height: 480.0, ..default() }, ..default() }; dress(&mut w, &Save::load().settings); w }), ..default() }));
@@ -82,7 +91,7 @@ fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<Key
     let keys_typed: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
     a.online.poll(); if a.update.poll() { a.save.store(); exit.write(AppExit::Success); return } a.screens.news = a.update.label(); let mut act = None;
     // the times on this computer go to the first account that logs in here, and its times from elsewhere come back
-    if let Some(name) = a.online.logged_in() { let mine = a.save.belongs_to(&name); a.save.store(); let times = if mine { stock().iter().filter_map(|m| Some((online::code_of(m.code.as_ref()), online::millis(a.save.best(m.code.as_ref())?)))).collect() } else { vec![] }; a.online.send(times) }
+    if online::ready() && let Some(name) = a.online.logged_in() { let mine = a.save.belongs_to(&name); a.save.store(); let times = if mine { stock().iter().filter_map(|m| Some((online::code_of(m.code.as_ref()), online::millis(a.save.best(m.code.as_ref())?)))).collect() } else { vec![] }; a.online.send(times) }
     if let Some(mine) = a.online.received() && let Some(name) = a.online.name().map(String::from) && a.save.belongs_to(&name) {
         for m in stock() { let Some(t) = mine.iter().find(|t| t.code == online::code_of(m.code.as_ref())) else { continue }; let t = t.ms as f64 / 1e3; if a.save.best(m.code.as_ref()).is_none_or(|b| t < b - 0.002) { a.save.set_best(m.code.as_ref(), t); if a.map == m.code && let Some(g) = &mut a.game { g.best = Some(t) } } } a.save.store(); a.screens.bests = stock().iter().map(|m| a.save.best(m.code.as_ref())).collect()
     }
