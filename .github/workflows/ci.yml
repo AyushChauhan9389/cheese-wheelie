@@ -2,65 +2,79 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 permissions:
   contents: read
+# Caches are only written on main, where every other run can read them, and hold the compiled libraries.
 jobs:
   maps:
-    # physics, map rules, obstacles, and bots riding every kind of map; on Linux too, because the server will run there
+    # physics, map rules, obstacles, and bots riding every kind of map; on Linux too, because the server runs there
+    name: maps (${{ matrix.part }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        part: [easy, normal, hard, rest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - run: cargo test --release --no-fail-fast --manifest-path core/Cargo.toml
+          shared-key: maps
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 'rest' }}
+      # by the names of the tests; "rest" is everything that no other part runs
+      - run: cargo test --release --no-fail-fast --manifest-path core/Cargo.toml -- ${{ matrix.part == 'rest' && '--skip easy --skip normal --skip hard' || matrix.part }}
   game:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            . -> target-ship
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test
-      # the repository variable CHEESE_SERVER is the address that goes into the game; without it there is no installer and no release
-      - if: vars.CHEESE_SERVER != ''
-        run: |
-          choco install innosetup --no-progress -y
-          python tools/bundle.py
+  installer:
+    # the repository variable CHEESE_SERVER is the address that goes into the game; without it there is no installer and no release
+    if: vars.CHEESE_SERVER != ''
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target-ship
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: choco upgrade innosetup --no-progress -y
+      - run: python tools/bundle.py
         env:
           CHEESE_SERVER: ${{ vars.CHEESE_SERVER }}
-      - if: vars.CHEESE_SERVER != ''
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: dist/release/
           compression-level: 0
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [maps, game]
+    # once per version: when Cargo.toml on main has one that is not released yet
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [maps, game, installer]
     runs-on: ubuntu-latest
+    concurrency: release
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-installer
-      - name: The tag must match the version in Cargo.toml
-        run: test -f "Cheese-Wheelie-${GITHUB_REF_NAME#v}-Setup.exe"
-      - run: gh release create "$GITHUB_REF_NAME" *-Setup.exe update.json --title "Cheese Wheelie ${GITHUB_REF_NAME#v}" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - run: |
+          version=$(jq -r .version update.json)
+          if gh release view "v$version" > /dev/null 2>&1; then echo "$version is already released"; exit 0; fi
+          gh release create "v$version" "Cheese-Wheelie-$version-Setup.exe" update.json --target "$GITHUB_SHA" --title "Cheese Wheelie $version" --generate-notes

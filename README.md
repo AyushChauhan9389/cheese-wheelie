@@ -23,4 +23,4 @@ Maps and accounts come from the server, pictures and models from a bucket. After
 The bucket must allow public reading. Its address goes into `ASSETS_URL` on the server, and the server's address into this repository's variable `CHEESE_SERVER`.
 
 ## Releasing
-Raise `version` in `Cargo.toml`, commit, then push a matching tag such as `v0.2.0`. GitHub runs every test, builds the installer and publishes it as a release. Installed games then offer it on their title screen.
+Raise `version` in `Cargo.toml` and push to `main`. When every test has passed, GitHub publishes the installer as a release with that version. Installed games then offer it on their title screen. Pushes that leave the version alone are only tested.
