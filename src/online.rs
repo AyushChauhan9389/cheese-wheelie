@@ -46,6 +46,7 @@ fn get_assets(step: &(dyn Fn(f64) + Sync)) -> Result<PathBuf, String> {
 pub fn hex(b: &[u8]) -> String { Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect() }
 
 static OFFICIAL: OnceLock<(Vec<Stock>, Vec<Arc<Level>>)> = OnceLock::new();
+pub fn ready() -> bool { OFFICIAL.get().is_some() }
 /// The 20 official maps. Only after `prepare`.
 pub fn stock() -> &'static [Stock] { &OFFICIAL.get().expect("the maps are ready").0 }
 fn read_official(b: &[u8]) -> Option<(Vec<Stock>, Vec<Arc<Level>>)> {
@@ -70,44 +71,84 @@ pub fn level(code: Option<&MapCode>) -> Result<Arc<Level>, &'static str> {
 }
 
 #[derive(Serialize, Deserialize, Clone)] struct Account { token: String, username: String, /** shown until the player leaves the screen, never kept */ #[serde(skip_serializing, default)] recovery_code: Option<String> }
+/// The player's best time on an official map, and where it stands.
+#[derive(Deserialize, Clone, Debug, PartialEq)] pub struct Mine { pub code: String, pub ms: u32, pub rank: u32, pub of: u32 }
+#[derive(Deserialize, Clone)] struct Entry { name: String, ms: u32 }
+#[derive(Deserialize, Clone, Default)] struct Leaders { top: Vec<Entry>, players: u32, you: Option<Mine> }
+/// How the server calls a map; None is the original course.
+pub fn code_of(map: Option<&MapCode>) -> String { map.map_or("CLASSIC".into(), MapCode::to_string) }
+pub fn official(map: Option<&MapCode>) -> bool { stock().iter().any(|m| m.code.as_ref() == map) }
+pub fn millis(secs: f64) -> u32 { (secs * 1000.0).round().clamp(0.0, 4e9) as u32 }
 #[derive(Deserialize, Clone)] struct Shared { id: i64, name: String, code: String, author: String }
-enum Done { In(Account), Out, Maps(Vec<Shared>), Said(&'static str) }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)] pub enum Board { #[default] Account, Maps }
-pub enum Act { Ride(MapCode), Account }
+enum Done { In(Account), Out, Leaders(Leaders), Maps(Vec<Shared>), Said(&'static str) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)] pub enum Board { #[default] Account, Maps, /// the leaderboard of one official map
+    Times }
+pub enum Act { Ride(MapCode), /// an official map
+    Stock(usize), Account }
 pub struct Row { pub label: String, pub value: String, /** can be clicked */ pub live: bool }
 /// The account and shared maps screens. The rows and buttons sit where the settings have theirs.
-#[derive(Default)] pub struct Online { account: Option<Account>, pub board: Board, tab: usize, /** username, password, recovery code, map name, map code */ text: [String; 5], focus: usize, note: String, maps: Vec<Shared>, sure: Option<i64>, busy: Option<mpsc::Receiver<Result<Done, (u16, String)>>> }
+#[derive(Default)] pub struct Online { account: Option<Account>, pub board: Board, tab: usize, /** username, password, recovery code, map name, map code */ text: [String; 5], focus: usize, note: String, maps: Vec<Shared>, sure: Option<i64>, /// the official map whose leaderboard is open
+    map: usize, leaders: Leaders, mine: Vec<Mine>, /// just logged in, so the times on this computer have to be compared
+    fresh: bool, /// times on their way, and those that wait for their turn
+    sending: Option<mpsc::Receiver<Result<Vec<Mine>, u16>>>, queue: Vec<(String, u32)>, busy: Option<mpsc::Receiver<Result<Done, (u16, String)>>> }
 const PAGE: usize = 7;
 fn account_file() -> Option<PathBuf> { Some(crate::save::path()?.with_file_name("account.json")) }
 impl Online {
-    pub fn load() -> Self { Online { account: account_file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()), ..Default::default() } }
+    pub fn load() -> Self { let account: Option<Account> = account_file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()); Online { fresh: account.is_some(), account, ..Default::default() } }
+    pub fn name(&self) -> Option<&str> { self.account.as_ref().map(|a| a.username.as_str()) }
+    /// The place on the leaderboard of an official map.
+    pub fn place(&self, map: Option<&MapCode>) -> Option<&Mine> { let c = code_of(map); self.mine.iter().find(|m| m.code == c) }
+    /// Once after every login, and at the start when already logged in: who it is.
+    pub fn logged_in(&mut self) -> Option<String> { if std::mem::take(&mut self.fresh) { self.name().map(Into::into) } else { None } }
+    /// Sends times on official maps, in the background. An empty list only asks for the player's own.
+    pub fn send(&mut self, times: Vec<(String, u32)>) {
+        if self.account.is_none() { return } self.queue.extend(times); if self.sending.is_some() { return } let mut best = std::collections::BTreeMap::new(); for (c, ms) in self.queue.drain(..) { let b = best.entry(c).or_insert(ms); *b = ms.min(*b) }
+        let (tx, rx) = mpsc::channel(); self.sending = Some(rx); let token = self.token(); let times: Vec<_> = best.into_iter().map(|(code, ms)| serde_json::json!({ "code": code, "ms": ms })).collect();
+        std::thread::spawn(move || { let _ = tx.send(ask("POST", "/v1/times", &token, Some(serde_json::json!({ "version": VERSION, "times": times }))).and_then(json).map_err(|e| e.0)); });
+    }
+    /// The player's best times, whenever the server has sent them.
+    pub fn received(&mut self) -> Option<Vec<Mine>> {
+        let r = match self.sending.as_ref()?.try_recv() { Ok(r) => r, Err(mpsc::TryRecvError::Empty) => return None, Err(_) => Err(0) }; self.sending = None; if !self.queue.is_empty() { self.send(vec![]) }
+        match r { Ok(m) => { self.mine = m.clone(); Some(m) } Err(401) => { self.keep_account(None); None } Err(_) => None }
+    }
+    /// Opens the leaderboard of an official map.
+    pub fn open_times(&mut self, map: usize) { self.board = Board::Times; self.map = map; self.show(1) }
+    /// The next or previous map.
+    pub fn turn(&mut self, by: isize) { if self.board == Board::Times { self.open_times((self.map as isize + by).rem_euclid(stock().len() as isize) as usize) } }
     pub fn open(&mut self, b: Board, ridden: Option<&MapCode>) { self.board = b; if let Some(c) = ridden { self.text[4] = c.to_string() } self.show(0) }
-    fn show(&mut self, tab: usize) { self.tab = tab; self.focus = 0; self.note.clear(); self.sure = None; self.text[1].clear(); self.text[2].clear(); if let Some(a) = &mut self.account { a.recovery_code = None } if self.board == Board::Maps { self.maps.clear(); self.list(None) } }
-    pub fn leave(&mut self) { self.show(0); self.note.clear() }
-    pub fn title(&self) -> &'static str { if self.board == Board::Account { "Account" } else { "Online maps" } }
-    pub fn tabs(&self) -> &'static [&'static str] { match self.board { Board::Account if self.account.is_some() => &[], Board::Account => &["Log in", "Sign up", "Forgot"], Board::Maps => &["New", "Mine", "Share"] } }
+    fn show(&mut self, tab: usize) { self.tab = tab; self.focus = 0; self.note.clear(); self.sure = None; self.text[1].clear(); self.text[2].clear(); if let Some(a) = &mut self.account { a.recovery_code = None } if self.board == Board::Maps { self.maps.clear(); self.list(None) } if self.board == Board::Times { self.focus = 99; self.leaders = Leaders::default(); let (path, token) = (format!("/v1/times?code={}&version={VERSION}&limit={PAGE}", code_of(stock()[self.map].code.as_ref())), self.token()); self.start(move || Ok(Done::Leaders(json(ask("GET", &path, &token, None)?)?))) } }
+    pub fn leave(&mut self) { self.board = Board::Account; self.show(0) }
+    pub fn title(&self) -> &'static str { match self.board { Board::Account if self.account.is_some() => "Profile", Board::Account => "Account", Board::Maps => "Online maps", Board::Times => "Leaderboard" } }
+    pub fn tabs(&self) -> &'static [&'static str] { match self.board { Board::Account if self.account.is_some() => &[], Board::Account => &["Log in", "Sign up", "Forgot"], Board::Maps => &["New", "Mine", "Share"], Board::Times => &["Previous", "", "Next"] } }
+    /// The words on a tab.
+    pub fn tab_label(&self, i: usize) -> &str { if (self.board, i) == (Board::Times, 1) { &stock()[self.map].name } else { self.tabs().get(i).unwrap_or(&"") } }
     pub fn tab(&self) -> usize { self.tab }
     pub fn focus(&self) -> usize { self.focus }
     fn needs_account(&self) -> bool { self.board == Board::Maps && self.tab > 0 && self.account.is_none() }
     /// Which texts can be typed on this page.
     fn fields(&self) -> &'static [usize] { match (self.board, self.tab) { (Board::Account, _) if self.account.is_some() => &[], (Board::Account, 2) => &[0, 2, 1], (Board::Account, _) => &[0, 1], (Board::Maps, 2) if self.account.is_some() => &[4, 3], _ => &[] } }
     pub fn rows(&self) -> Vec<Row> {
-        if let (Board::Account, Some(a)) = (self.board, &self.account) { let mut v = vec![Row { label: "Logged in as".into(), value: a.username.clone(), live: false }]; if let Some(c) = &a.recovery_code { v.push(Row { label: "Recovery code".into(), value: c.clone(), live: false }) } return v }
+        if let (Board::Account, Some(a)) = (self.board, &self.account) { let mut v = vec![Row { label: "Logged in as".into(), value: a.username.clone(), live: false }]; if let Some(c) = &a.recovery_code { v.push(Row { label: "Recovery code".into(), value: c.clone(), live: false }) } let first = self.mine.iter().filter(|m| m.rank == 1).count(); let best = self.mine.iter().min_by_key(|m| (m.rank, std::cmp::Reverse(m.of)));
+            v.push(Row { label: "Official maps finished".into(), value: format!("{} of {}", self.mine.len(), stock().len()), live: false }); if let Some(m) = best { v.push(Row { label: "First places".into(), value: first.to_string(), live: false }); v.push(Row { label: "Best place".into(), value: format!("#{} on {}", m.rank, stock().iter().find(|s| code_of(s.code.as_ref()) == m.code).map_or("", |s| &s.name)), live: false }) } return v }
+        if self.board == Board::Times {
+            let row = |place: u32, name: &str, ms: u32| Row { label: format!("{place}.  {name}"), value: cheese_ui::exact(ms), live: false }; let l = &self.leaders; let mut v: Vec<Row> = l.top.iter().enumerate().map(|(i, e)| row(i as u32 + 1, &e.name, e.ms)).collect();
+            if let (Some(y), Some(n)) = (&l.you, self.name()) && y.rank as usize > v.len() { v.truncate(PAGE - 1); v.push(row(y.rank, n, y.ms)) } return v
+        }
         let f = self.fields(); if !f.is_empty() { return f.iter().enumerate().map(|(i, &k)| Row { label: match k { 1 if self.tab == 2 => "New password", k => ["Username", "Password", "Recovery code", "Name", "Map code"][k] }.into(), value: { let t = if k == 1 { "*".repeat(self.text[1].chars().count().min(24)) } else { self.text[k].clone() }; if i == self.focus { t + "_" } else { t } }, live: true }).collect() }
         self.maps.iter().map(|m| Row { label: m.name.clone(), value: if self.tab == 1 { m.code.clone() } else { format!("{} by {}", m.code.split('-').next().unwrap_or(""), m.author) }, live: true }).collect()
     }
     pub fn hint(&self) -> String {
         if self.busy.is_some() { return "One moment...".into() } if !self.note.is_empty() { return self.note.clone() } if self.needs_account() { return "Log in to share maps and see your own.".into() }
-        match (self.board, self.tab) { (Board::Account, _) if self.account.as_ref().is_some_and(|a| a.recovery_code.is_some()) => "Write this code down now. It is the only way back in if you forget your password.", (Board::Account, _) if self.account.is_some() => "Your maps are under Maps, then Online.", (Board::Account, 1) => "3 to 16 letters, digits or _ for the name, and at least 8 characters for the password.", (Board::Account, 2) => "Use the recovery code you got when you signed up.", (Board::Account, _) => "Type, and use Tab for the next line.", (_, 0) => "Click a map to ride it.", (_, 1) => "Click a map to ride it. To remove it, point at it with the arrow keys and press Delete.", _ => "Everyone can ride it, and it stays exactly as it is now." }.into()
+        match (self.board, self.tab) { (Board::Account, _) if self.account.as_ref().is_some_and(|a| a.recovery_code.is_some()) => "Write this code down now. It is the only way back in if you forget your password.", (Board::Account, _) if self.account.is_some() => "Your maps are under Maps, then Online.", (Board::Account, 1) => "3 to 16 letters, digits or _ for the name, and at least 8 characters for the password.", (Board::Account, 2) => "Use the recovery code you got when you signed up.", (Board::Account, _) => "Type, and use Tab for the next line.", (Board::Times, _) => return match (&self.leaders.you, self.leaders.players) { (_, 0) => "Nobody has a time here yet. Be the first!".into(), (Some(y), n) => format!("You are number {} of {n}.", y.rank), (None, _) if self.account.is_none() => "Log in, and your times count too.".into(), (None, n) => format!("{n} so far. Finish this map to join them.") }, (_, 0) => "Click a map to ride it.", (_, 1) => "Click a map to ride it. To remove it, point at it with the arrow keys and press Delete.", _ => "Everyone can ride it, and it stays exactly as it is now." }.into()
     }
-    pub fn action(&self) -> Option<(Look, Icon, &'static str)> { Some(match (self.board, self.tab) { _ if self.needs_account() => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, _) if self.account.is_some() => (Look::Blue, Icon::Back, "Log out"), (Board::Account, 0) => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, 1) => (Look::Cheese, Icon::Play, "Sign up"), (Board::Account, _) => (Look::Cheese, Icon::Play, "Change it"), (_, 2) => (Look::Cheese, Icon::Flag, "Share"), _ if self.maps.len() == PAGE => (Look::Blue, Icon::Map, "Older"), _ => (Look::Blue, Icon::Again, "Newest") }) }
+    pub fn action(&self) -> Option<(Look, Icon, &'static str)> { Some(match (self.board, self.tab) { (Board::Times, _) => (Look::Cheese, Icon::Play, "Ride it"), _ if self.needs_account() => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, _) if self.account.is_some() => (Look::Blue, Icon::Back, "Log out"), (Board::Account, 0) => (Look::Cheese, Icon::Play, "Log in"), (Board::Account, 1) => (Look::Cheese, Icon::Play, "Sign up"), (Board::Account, _) => (Look::Cheese, Icon::Play, "Change it"), (_, 2) => (Look::Cheese, Icon::Flag, "Share"), _ if self.maps.len() == PAGE => (Look::Blue, Icon::Map, "Older"), _ => (Look::Blue, Icon::Again, "Newest") }) }
     /// Button `i`, counted as in the settings: tabs from 0, rows from 3, 11 the action.
     pub fn click(&mut self, i: usize) -> Option<Act> {
-        if self.busy.is_some() { return None } match i { 0..3 => self.show(i), 11 => return self.act(), _ => { self.focus = i - 3; if self.fields().is_empty() { return self.ride() } } } None
+        if self.busy.is_some() && self.board != Board::Times { return None } match i { 0 | 2 if self.board == Board::Times => self.turn(i as isize - 1), 1 if self.board == Board::Times => {} 0..3 => self.show(i), 11 => return self.act(), _ => { self.focus = i - 3; if self.fields().is_empty() { return self.ride() } } } None
     }
     fn ride(&self) -> Option<Act> { self.maps.get(self.focus)?.code.parse().ok().map(Act::Ride) }
-    pub fn enter(&mut self) -> Option<Act> { if self.busy.is_some() { None } else if self.fields().is_empty() && !self.maps.is_empty() && self.board == Board::Maps { self.ride() } else { self.act() } }
-    pub fn step(&mut self, by: isize) { let n = self.rows().len(); if n > 0 { self.focus = (self.focus as isize + by).rem_euclid(n as isize) as usize; self.sure = None } }
+    pub fn enter(&mut self) -> Option<Act> { if self.busy.is_some() && self.board != Board::Times { None } else if self.fields().is_empty() && !self.maps.is_empty() && self.board == Board::Maps { self.ride() } else { self.act() } }
+    pub fn step(&mut self, by: isize) { if self.board == Board::Times { return } let n = self.rows().len(); if n > 0 { self.focus = (self.focus as isize + by).rem_euclid(n as isize) as usize; self.sure = None } }
     pub fn type_key(&mut self, c: char) { let Some(&k) = self.fields().get(self.focus) else { return }; let good = match k { 0 => c.is_ascii_alphanumeric() || c == '_', 1 => !c.is_control(), 2 | 4 => c.is_ascii_alphanumeric() || c == '-', _ => c.is_ascii_alphanumeric() || " -'!?.".contains(c) }; if good && self.text[k].len() < [16, 124, 23, 24, 19][k] { self.text[k].push(if matches!(k, 2 | 4) { c.to_ascii_uppercase() } else { c }) } }
     pub fn erase(&mut self) { if let Some(&k) = self.fields().get(self.focus) { self.text[k].pop(); } }
     /// Removes one of the player's own maps, at the second press.
@@ -119,7 +160,7 @@ impl Online {
     fn start(&mut self, f: impl FnOnce() -> Result<Done, (u16, String)> + Send + 'static) { let (tx, rx) = mpsc::channel(); self.busy = Some(rx); self.note.clear(); self.sure = None; std::thread::spawn(move || { let _ = tx.send(f()); }); }
     fn list(&mut self, before: Option<i64>) { if self.tab == 2 || self.needs_account() { return } let (own, token) = (self.tab == 1, self.token()); self.start(move || Ok(Done::Maps(if own { mine(&token, before)? } else { maps("community", "", before)? }))) }
     fn act(&mut self) -> Option<Act> {
-        if self.needs_account() { return Some(Act::Account) } let [name, password, code, map_name, map] = self.text.clone(); let token = self.token(); let enter = |path: &'static str, body: serde_json::Value| move || Ok(Done::In(json(ask("POST", path, "", Some(body))?)?));
+        if self.board == Board::Times { return Some(Act::Stock(self.map)) } if self.needs_account() { return Some(Act::Account) } let [name, password, code, map_name, map] = self.text.clone(); let token = self.token(); let enter = |path: &'static str, body: serde_json::Value| move || Ok(Done::In(json(ask("POST", path, "", Some(body))?)?));
         match (self.board, self.tab) {
             (Board::Account, _) if self.account.is_some() => self.start(move || { let _ = ask("POST", "/v1/logout", &token, None); Ok(Done::Out) }),
             (Board::Account, 2) => self.start(enter("/v1/recover", serde_json::json!({ "username": name, "recovery_code": code, "new_password": password }))),
@@ -131,10 +172,10 @@ impl Online {
     /// Takes in what the server said, if it has answered.
     pub fn poll(&mut self) {
         let Some(r) = &self.busy else { return }; let r = match r.try_recv() { Ok(r) => r, Err(mpsc::TryRecvError::Empty) => return, Err(_) => Err((0, NO_SERVER.into())) }; self.busy = None;
-        match r { Ok(Done::In(a)) => { self.keep_account(Some(a)); self.text[1].clear(); self.text[2].clear(); self.tab = 0 } Ok(Done::Out) => { self.keep_account(None); self.show(0) } Ok(Done::Maps(m)) => { self.note = if m.is_empty() { "Nothing here yet.".into() } else { String::new() }; self.focus = 0; self.maps = m } Ok(Done::Said(s)) => { self.note = s.into(); self.text[3].clear() }
+        match r { Ok(Done::Leaders(l)) => { self.focus = l.you.as_ref().map_or(99, |y| (y.rank as usize).min(PAGE) - 1); self.leaders = l } Ok(Done::In(a)) => { self.keep_account(Some(a)); self.fresh = true; self.text[1].clear(); self.text[2].clear(); self.tab = 0 } Ok(Done::Out) => { self.keep_account(None); self.show(0) } Ok(Done::Maps(m)) => { self.note = if m.is_empty() { "Nothing here yet.".into() } else { String::new() }; self.focus = 0; self.maps = m } Ok(Done::Said(s)) => { self.note = s.into(); self.text[3].clear() }
             Err((status, e)) => { if status == 401 && self.account.is_some() { self.keep_account(None) } self.note = e } }
     }
-    fn keep_account(&mut self, a: Option<Account>) { if let Some(p) = account_file() { let r = match &a { Some(a) => keep(&p, &serde_json::to_vec(a).expect("plain data")), None => { let _ = std::fs::remove_file(&p); Ok(()) } }; if let Err(e) = r { eprintln!("{e}") } } self.account = a }
+    fn keep_account(&mut self, a: Option<Account>) { if let Some(p) = account_file() { let r = match &a { Some(a) => keep(&p, &serde_json::to_vec(a).expect("plain data")), None => { let _ = std::fs::remove_file(&p); Ok(()) } }; if let Err(e) = r { eprintln!("{e}") } } if a.is_none() { self.mine.clear(); self.queue.clear(); self.sending = None } self.account = a }
 }
 fn maps(list: &str, token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { json(ask("GET", &format!("/v1/maps?list={list}&version={VERSION}&limit={PAGE}{}", before.map_or(String::new(), |b| format!("&before={b}"))), token, None)?) }
 fn mine(token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { maps("mine", token, before) }
@@ -142,5 +183,10 @@ fn mine(token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> 
 #[cfg(test)] mod tests { use super::*;
     #[test] fn official_maps_without_the_server() { let (m, l) = own_official(); assert_eq!((m.len(), l.len()), (20, 20)); assert!(m.iter().any(|m| m.code.is_none()) && l.iter().all(|l| l.usable())) }
     #[test] fn every_file_of_the_game_is_on_the_list() { let files: Vec<File> = serde_json::from_str(include_str!("../assets.json")).unwrap(); assert!(files.len() > 20); for f in &files { let b = std::fs::read(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).join(&f.path)).unwrap(); assert_eq!((hex(&b), b.len() as u64), (f.sha256.clone(), f.size), "{}: run tools/assets.py", f.path) } }
+    #[test] fn a_place_far_down_still_shows() {
+        let _ = OFFICIAL.set(own_official()); let e = |i: u32| Entry { name: format!("P{i}"), ms: 30000 + i }; let me = Mine { code: "CLASSIC".into(), ms: 51234, rank: 42, of: 60 }; let mut o = Online { board: Board::Times, account: Some(Account { token: "t".into(), username: "Me".into(), recovery_code: None }), leaders: Leaders { top: (1..=7).map(e).collect(), players: 60, you: Some(me.clone()) }, ..Default::default() };
+        let r = o.rows(); assert_eq!((r.len(), r[5].label.as_str(), r[6].label.as_str(), r[6].value.as_str()), (7, "6.  P6", "42.  Me", "0:51.234")); assert_eq!(o.hint(), "You are number 42 of 60."); o.leaders.you = Some(Mine { rank: 3, ..me.clone() }); assert_eq!(o.rows()[6].label, "7.  P7"); assert!(official(None) && !official("HARD-K7QF2M".parse().ok().as_ref())); assert_eq!(millis(31.20833), 31208);
+        o.mine = vec![me]; assert_eq!(o.place(None).unwrap().rank, 42); o.leave(); assert!(o.rows().iter().any(|r| r.value == "#42 on Classic"));
+    }
     #[test] fn typing_moves_between_lines_and_hides_the_password() { let mut o = Online::default(); for c in "An na<_1".chars() { o.type_key(c) } o.step(1); for c in "se cret&".chars() { o.type_key(c) } let r = o.rows(); assert_eq!((r[0].value.as_str(), r[1].value.as_str()), ("Anna_1", "********_")); assert_eq!(o.text[1], "se cret&"); o.leave(); assert!(o.text[1].is_empty()) }
 }

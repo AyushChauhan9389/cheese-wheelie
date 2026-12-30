@@ -18,8 +18,12 @@ M ............ sound on or off
 F11 .......... fullscreen
 The arrow keys and a gamepad work too.
 
+LEADERBOARDS
+Log in with the button at the top left of the title screen. Your best times on the
+20 official maps, also older ones, then appear under Maps > Ranking.
+
 SHARING A MAP
-Make an account with the button at the top right of the title screen. Then ride
+Make an account with the button at the top left of the title screen. Then ride
 a random map and open Maps > Online > Share. Everyone can find it there.
 Or send a friend the code, such as HARD-K7QF2M, to type under Random map.
 

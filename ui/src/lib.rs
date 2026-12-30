@@ -20,6 +20,8 @@ impl usvg::FontResolver for Ui {
     fn load(&self, k: usvg::FontKey) -> Option<usvg::FontData> { struct Shared(Arc<Vec<u8>>); impl AsRef<[u8]> for Shared { fn as_ref(&self) -> &[u8] { &self.0 } } Some(usvg::FontData::new(Shared(self.fonts[k.0 as usize].clone()), 0)) }
 }
 pub fn time(s: f64) -> String { let t = (s.max(0.0) * 10.0 + 1e-6).floor() as u64; format!("{}:{:02}.{}", t / 600, t % 600 / 10, t % 10) }
+/// To the thousandth, for leaderboards.
+pub fn exact(ms: u32) -> String { format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000) }
 fn n(v: f64) -> String { format!("{v:.3}") }
 
 /// Window size and the measurements that follow from it.
@@ -44,8 +46,8 @@ impl View {
     pub fn stock(self, i: usize) -> Rect {
         let f = self.vw(4.4, 40.0, 70.0); let head = (f * 1.1).max(56.0) + self.vh(2.6, 8.0, 26.0); let gap = self.vh(2.4, 9.0, 22.0); let left = self.left().min(self.w * 0.05); let w = (self.w - left * 2.0 - gap * 4.0) / 5.0;
         let h = ((self.h - head - gap * 3.0 - self.vh(9.0, 30.0, 110.0)) / 4.0).min(w * 0.72); let top = (self.h - head - h * 4.0 - gap * 3.0) / 2.0;
-        let end = left + w * 5.0 + gap * 4.0; let bh = self.vh(8.6, 48.0, 72.0); let (random, back, online) = (bh * 4.3, bh * 2.7, bh * 3.1);
-        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - (gap + 6.0) * 2.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
+        let end = left + w * 5.0 + gap * 4.0; let bh = self.vh(8.6, 48.0, 72.0); let (random, back, online) = if self.w < 1100.0 { (bh * 3.1, bh * 2.4, bh * 2.8) } else { (bh * 4.3, bh * 2.7, bh * 3.1) }; let side = gap + 6.0;
+        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - side * 2.0, y: top, w: online, h: bh }, 23 => Rect { x: end - back - random - online * 2.0 - side * 3.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
     }
     /// The random map screen: three difficulties, the seed box, Roll, Ride and Back.
     pub fn pick(self, i: usize) -> Rect { let w = (self.menu(4.0).2 * 6.8).clamp(400.0, 560.0); let c = |row, a, b| self.cell(4.0, row, w, a, b); match i { 0..3 => c(0.0, i as f64 / 3.0, (i + 1) as f64 / 3.0), 3 => c(1.0, 0.0, 0.62), 4 => c(1.0, 0.62, 1.0), 5 => c(2.0, 0.0, 1.0), _ => c(3.0, 0.0, 1.0) } }
@@ -61,9 +63,10 @@ impl View {
     pub fn slider(self, i: usize) -> Rect { let r = self.setting(i); Rect { x: r.x + r.w * 0.48, y: r.y, w: r.w * 0.36, h: r.h } }
     /// Opens the settings; beside the corner button.
     pub fn gear(self) -> Rect { let c = self.corner(); Rect { x: c.x - 74.0, ..c } }
-    /// The button for a new version: above the name of the game, or next to the other buttons when there is no room.
-    pub fn news(self) -> Rect { let (w, h) = if self.big() { (340.0, 66.0) } else { (290.0, 56.0) }; Rect { x: if self.title_top() < 100.0 { self.person().x - w - 14.0 } else { self.left() }, y: 16.0, w, h } }
-    pub fn person(self) -> Rect { let c = self.gear(); Rect { x: c.x - 74.0, ..c } }
+    /// The button for a new version, next to the other buttons.
+    pub fn news(self) -> Rect { let w = if self.big() { 340.0 } else { 280.0 }; let g = self.gear(); Rect { x: g.x - w - 16.0, w, ..g } }
+    /// The profile: the player's name, above the name of the game.
+    pub fn person(self) -> Rect { let (w, h) = if self.big() { (320.0, 66.0) } else if self.title_top() < 100.0 { (224.0, 46.0) } else { (270.0, 58.0) }; Rect { x: self.left(), y: if h < 50.0 { 12.0 } else { 16.0 }, w, h } }
     pub fn corner(self) -> Rect { Rect { x: self.w - 76.0, y: 16.0, w: 60.0, h: 62.0 } }
 }
 
@@ -145,7 +148,7 @@ impl Ui {
     pub fn corner(&self, v: View, icon: Icon, t: Touch) -> Sprite { self.square(v, v.corner(), icon, t) }
     pub fn gear(&self, v: View, t: Touch) -> Sprite { self.square(v, v.gear(), Icon::Sliders, t) }
     pub fn news(&self, v: View, label: &str, t: Touch) -> Sprite { self.block(v, v.news(), Look::Cheese, Icon::Again, label, "", t, false) }
-    pub fn person(&self, v: View, t: Touch) -> Sprite { self.square(v, v.person(), Icon::Person, t) }
+    pub fn person(&self, v: View, name: &str, t: Touch) -> Sprite { self.block(v, v.person(), Look::Blue, Icon::Person, name, "", t, false) }
     fn square(&self, v: View, r: Rect, icon: Icon, t: Touch) -> Sprite {
         let depth = 7.0; let y = r.y + match t { Touch::Down => 5.0, Touch::Hover => -1.0, Touch::Idle => 0.0 }; let h = r.h - depth; let foot = r.y + r.h; let k = 30.0 / 24.0; let at = |dy: f64, c: &str| format!(r#"<g transform="translate({} {}) scale({k})">{}</g>"#, n(r.x + (r.w - 30.0) / 2.0), n(y + (h - 30.0) / 2.0 + dy), icon.art(c)); let [light, face, low, side] = Look::Blue.colours();
         self.draw(v, Rect { x: r.x - 14.0, y: r.y - 12.0, w: r.w + 28.0, h: r.h + 34.0 }, &format!(r##"<defs><linearGradient id="face" x2="0" y2="1"><stop offset="0" stop-color="{light}"/><stop offset=".55" stop-color="{face}"/><stop offset="1" stop-color="{low}"/></linearGradient></defs><rect x="{0}" y="{1}" width="{2}" height="{3}" rx="16" fill="{SHADE}" fill-opacity=".4" {4}/><rect x="{5}" y="{6}" width="{7}" height="{8}" rx="19" fill="{NAVY}"/><rect x="{0}" y="{9}" width="{2}" height="{10}" rx="16" fill="{side}"/><rect x="{0}" y="{9}" width="{2}" height="{11}" rx="16" fill="url(#face)"/><rect x="{12}" y="{13}" width="{14}" height="{15}" rx="13.5" fill="white" fill-opacity="{16}" stroke="white" stroke-opacity=".38" stroke-width="2"/>{17}{18}"##,
@@ -171,7 +174,7 @@ impl Ui {
     }
     /// Dimmed background of the stock maps.
     pub fn stock(&self, v: View) -> Sprite { let c = v.stock(0); let b = v.stock(20); self.draw(v, Self::all(v), &(format!(r#"<rect width="{}" height="{}" fill="{WASH}" fill-opacity=".45"/>"#, v.w, v.h) + &self.heading(v, c.x, b.y, "Maps", ""))) }
-    pub fn stock_button(&self, v: View, i: usize, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, "Random map"), 22 => (Look::Blue, Icon::Person, "Online"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
+    pub fn stock_button(&self, v: View, i: usize, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, if v.w < 1100.0 { "Random" } else { "Random map" }), 23 => (Look::Blue, Icon::Cup, "Ranking"), 22 => (Look::Blue, Icon::Person, "Online"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
     /// One stock map. `path` runs from the start to the finish, seen from above; `level` is the difficulty, 0 to 2; `mood` the time of day, 0 to 4.
     #[allow(clippy::too_many_arguments)]
     pub fn card(&self, v: View, i: usize, name: &str, level: usize, mood: usize, kind: &str, path: &[[f64; 2]], best: Option<f64>, t: Touch, focus: bool) -> Sprite {
@@ -216,11 +219,11 @@ impl Ui {
     pub fn maps(&self, v: View, won: bool, t: Touch) -> Sprite { self.block(v, v.maps(won), Look::Blue, Icon::Map, "Maps", "", t, false) }
     pub fn menu_item(&self, v: View, i: usize, t: Touch, focus: bool) -> Sprite { let (look, icon, label) = [(Look::Cheese, Icon::Play, "Resume"), (Look::Blue, Icon::Flag, "Last checkpoint"), (Look::Red, Icon::Again, "Start over"), (Look::Blue, Icon::Map, "Maps"), (Look::Blue, Icon::Sliders, "Settings")][i]; self.block(v, v.menu_item(i), look, icon, label, "", t, focus) }
     /// The result card without its button.
-    pub fn win(&self, v: View, map: &str, t: f64, best: f64, falls: u32) -> Sprite {
+    pub fn win(&self, v: View, map: &str, t: f64, best: f64, falls: u32, place: Option<u32>) -> Sprite {
         let c = v.card(); let big = v.big(); let (px, py, hf, tf, rf) = if big { (36.0, 32.0, 36.0, 104.0, 23.0) } else { (28.0, 24.0, 29.0, 82.0, 19.0) }; let record = t <= best + 1e-3; let x = c.x + px; let right = c.x + c.w - px; let text = Font::Text(500); let block = |dy: f64, b: f64, f: &str, a: f64| format!(r#"<rect x="{}" y="{}" width="{}" height="{}" rx="14" fill="{f}" fill-opacity="{a}" {}/>"#, n(c.x), n(c.y + dy), n(c.w), n(c.h), soft(b));
         let mut o = block(18.0, 44.0, SHADE, 0.42) + &block(2.0, 4.0, SHADE, 0.4) + &block(0.0, 0.0, "url(#card)", 1.0) + &format!(r#"<path d="M{0} {1}a14 14 0 0 1 14 -14h{2}a14 14 0 0 1 14 14v1a14 14 0 0 0 -14 -14h-{2}a14 14 0 0 0 -14 14z" fill="rgb(190,216,245)" fill-opacity=".28"/>"#, n(c.x), n(c.y + 14.0), n(c.w - 28.0));
         let mut y = c.y + py; o += &self.text(Font::Sign, hf, x, self.base(Font::Sign, hf, y, 1.15 * hf), GOLD, "", "You made it across", &[]); y += 1.15 * hf + 10.0; o += &self.text(Font::Text(600), tf, x - 3.0, self.base(Font::Text(600), tf, y, tf), CLOUD, r#"letter-spacing="-0.02em""#, &time(t), &[]); y += tf + 12.0;
-        for (k, val) in [(if record { "Your best yet" } else { "Best" }, time(if record { t } else { best })), ("Falls", if falls == 0 { "none".into() } else { falls.to_string() }), ("Map", map.into())] { let _ = write!(o, r#"<rect x="{}" y="{}" width="{}" height="1" fill="rgb(190,216,245)" fill-opacity=".2"/>"#, n(x), n(y), n(right - x)); let base = self.base(text, rf, y + 10.0, 1.2 * rf); o += &self.text(text, rf, x, base, "#c6d6e8", "", k, &[]); o += &self.text(text, rf, right, base, CLOUD, r#"text-anchor="end""#, &val, &[]); y += 19.0 + 1.2 * rf }
+        let mine = format!("{}{}", if record { "Your best yet" } else { "Best" }, place.map_or(String::new(), |p| format!(", #{p}"))); for (k, val) in [(mine.as_str(), time(if record { t } else { best })), ("Falls", if falls == 0 { "none".into() } else { falls.to_string() }), ("Map", map.into())] { let _ = write!(o, r#"<rect x="{}" y="{}" width="{}" height="1" fill="rgb(190,216,245)" fill-opacity=".2"/>"#, n(x), n(y), n(right - x)); let base = self.base(text, rf, y + 10.0, 1.2 * rf); o += &self.text(text, rf, x, base, "#c6d6e8", "", k, &[]); o += &self.text(text, rf, right, base, CLOUD, r#"text-anchor="end""#, &val, &[]); y += 19.0 + 1.2 * rf }
         self.draw(v, Rect { x: c.x - 48.0, y: c.y - 30.0, w: c.w + 96.0, h: c.h + 100.0 }, &o)
     }
 
@@ -232,14 +235,14 @@ impl Ui {
     }
     pub fn board(&self, v: View) -> Board { Board::new(v) }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Icon { None, Map, Dice, Back, Pause, Play, Again, Flag, Sliders, Person, /// true when sound is on
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Icon { None, Map, Dice, Back, Pause, Play, Again, Flag, Sliders, Person, Cup, /// true when sound is on
     Sound(bool) }
 impl Icon {
     /// Drawn in a 24 x 24 square.
     fn art(self, c: &str) -> String {
         let line = |d: &str| format!(r#"<path d="{d}" fill="none" stroke="{c}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>"#); let solid = |d: &str| format!(r#"<path d="{d}" fill="{c}" stroke="{c}" stroke-width="2" stroke-linejoin="round"/>"#);
         match self {
-            Icon::None => String::new(), Icon::Map => solid("M3 6.2l5.4 -2.4v14l-5.400 2.400z") + &solid("M10.600 3.800l4.800 2.400v14l-4.800 -2.400z") + &solid("M17.600 6.200l4 -2.400v14l-4 2.400z"), Icon::Back => line("M20 12H5M11 5.500L4.500 12l6.500 6.500"),
+            Icon::None => String::new(), Icon::Cup => solid("M7 3.500h10v6a5 5 0 0 1 -10 0z") + &line("M12 15v4.500M8 20.500h8") + &format!(r#"<path d="M6.500 5H3v1.500a4 4 0 0 0 4 4M17.500 5H21v1.500a4 4 0 0 1 -4 4" fill="none" stroke="{c}" stroke-width="2"/>"#), Icon::Map => solid("M3 6.2l5.4 -2.4v14l-5.400 2.400z") + &solid("M10.600 3.800l4.800 2.400v14l-4.800 -2.400z") + &solid("M17.600 6.200l4 -2.400v14l-4 2.400z"), Icon::Back => line("M20 12H5M11 5.500L4.500 12l6.500 6.500"),
             Icon::Dice => format!(r#"<path fill-rule="evenodd" fill="{c}" d="M6.5 2.500h11a4 4 0 0 1 4 4v11a4 4 0 0 1 -4 4h-11a4 4 0 0 1 -4 -4v-11a4 4 0 0 1 4 -4z{}"/>"#, [(8.0, 8.0), (16.0, 8.0), (12.0, 12.0), (8.0, 16.0), (16.0, 16.0)].map(|(x, y)| format!("M{} {y}a1.900 1.900 0 1 0 3.800 0a1.900 1.900 0 1 0 -3.800 0z", x - 1.9)).concat()),
             Icon::Pause => format!(r#"<g fill="{c}"><rect x="4.4" y="3" width="6" height="18" rx="1.8"/><rect x="13.6" y="3" width="6" height="18" rx="1.8"/></g>"#), Icon::Play => solid("M6 3.4L20.4 12L6 20.6z"), Icon::Again => line("M19.6 13.6a8 8 0 1 1 -2.3 -7.2") + &solid("M20.6 2.4v6.4h-6.4z"), Icon::Flag => line("M5 21.4V3") + &solid("M6 3.6c4.4 -2.4 7 2.2 13.6 .2v9.4c-6.600 2 -9.200 -2.600 -13.600 -.2z"),
             Icon::Person => format!(r#"<circle cx="12" cy="7.500" r="4.600" fill="{c}"/>"#) + &solid("M3.600 20.600c0 -9 16.800 -9 16.800 0z"), Icon::Sliders => line("M4 6.500h16M4 17.500h16") + &format!(r#"<circle cx="15.500" cy="6.500" r="3.700" fill="{c}"/><circle cx="8.500" cy="17.500" r="3.700" fill="{c}"/>"#), Icon::Sound(on) => solid("M3.200 9.200v5.600h4L12 19V5L7.200 9.200z") + &if on { line("M16 9a4.300 4.300 0 0 1 0 6").replace("3.2", "2.6") + &line("M18.800 6a8.600 8.600 0 0 1 0 12").replace("3.2", "2.6") } else { line("M16.200 9.400l5.200 5.200M21.400 9.400l-5.200 5.200").replace("3.2", "2.6") },
