@@ -20,7 +20,7 @@ The arrow keys and a gamepad work too.
 
 LEADERBOARDS
 Log in with the button at the top left of the title screen. Your best times on the
-20 official maps, also older ones, then appear under Maps > Ranking.
+20 official maps, also older ones, then count. The trophy on a map opens its leaderboard.
 
 SHARING A MAP
 Make an account with the button at the top left of the title screen. Then ride

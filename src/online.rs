@@ -112,6 +112,7 @@ impl Online {
         match r { Ok(m) => { self.mine = m.clone(); Some(m) } Err(401) => { self.keep_account(None); None } Err(_) => None }
     }
     /// Opens the leaderboard of an official map.
+    pub fn shown(&self) -> usize { self.map }
     pub fn open_times(&mut self, map: usize) { self.board = Board::Times; self.map = map; self.show(1) }
     /// The next or previous map.
     pub fn turn(&mut self, by: isize) { if self.board == Board::Times { self.open_times((self.map as isize + by).rem_euclid(stock().len() as isize) as usize) } }
