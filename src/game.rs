@@ -3,7 +3,7 @@ use crate::{particles::{Kind, Particles}, tumble::Tumble}; use cheese_core::{ani
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Phase { Title, Ride, Fall, Win }
 /// A sound to play now.
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cue { Hop(Mat), Land { gain: f64, mat: Mat }, Crash(Mat), Fall, Squeak(f64), Bounce, Boing, Crack, Squelch(f64), /// loudness: how near it is
-    Shot(f64), Creak(f64), Checkpoint, Win, Click }
+    Shot(f64), Snap(f64), Slam(Mat, f64), Creak(f64), Checkpoint, Win, Click }
 /// Something the screens need to react to.
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum Notice { Wipeout(Crash), Finished { time: f64, best: f64, falls: u32 }, NewBest(f64) }
 pub struct Game { pub ride: Ride, pub rig: CameraRig, anim: Animator, tumble: Tumble, particles: Particles, pub phase: Phase, pub time: f64, pub started: bool, pub cp: usize, pub falls: u32, pub best: Option<f64>, wait: f64, win_t: f64, cut: bool, carded: bool, hit_cool: f64, acc: f64, blow: f64, watch: DVec3, wheel: DAffine3, mouse: DAffine3, pub cues: Vec<Cue>, pub notices: Vec<Notice>, /// the test bot, when it is playing
@@ -37,6 +37,7 @@ impl Game {
         Event::Crack => { self.cues.push(Cue::Crack); self.particles.burst(self.at_wheel(0.02), self.drift(0.2, 0.3), Kind::Dust) }
         Event::Squelch => { self.cues.push(Cue::Squelch(1.0)); self.particles.burst(self.at_wheel(0.02), self.drift(0.2, 0.6), Kind::Crumbs) }
         Event::Boing => { self.cues.push(Cue::Boing); self.rig.shake = self.rig.shake.max(0.5); self.particles.burst(self.at_wheel(0.3), self.drift(0.3, 0.8), Kind::Sparks) }
+        Event::Click => self.cues.push(Cue::Click),
         Event::Bump => self.cues.push(Cue::Land { gain: 0.5, mat: self.ride.surface }),
         Event::Win => { self.phase = Phase::Win; self.win_t = 0.0; self.cut = false; self.cues.push(Cue::Win); if self.best.is_none_or(|b| self.time < b) { self.best = Some(self.time); self.notices.push(Notice::NewBest(self.time)) } }
     } }
@@ -64,6 +65,8 @@ impl Game {
             if age >= land && age - dt < land { cues.push(Cue::Squelch(g)); bursts.push((DVec3::new(q.x + s * q.reach, q.top + 0.05, q.z - c * q.reach), DVec3::new(s, 1.4, -c), Kind::Crumbs)) } }
         for q in &level.rollers { let (s, c) = q.heading.sin_cos(); let [a, side, up] = q.muzzle; let at = DVec3::new(q.x + s * a + c * side, q.top + up, q.z - c * a + s * side); if let Some(g) = near(at.x, at.z) && q.shot(t, 0).0 < dt { cues.push(Cue::Shot(g)); bursts.push((at, DVec3::new(s * 4.0, 0.6, -c * 4.0), Kind::Dust)) }
             for k in 0..VOLLEY { if q.ball(&level, t, k).is_none() && let Some((p, _)) = q.ball(&level, t - dt, k) && let Some(g) = near(p[0], p[2]) { cues.push(Cue::Squelch(g)); bursts.push((DVec3::from(p), DVec3::new(s, 2.0, -c), Kind::Crumbs)) } } }
+        for (q, at) in level.traps.iter().zip(&self.ride.sprung) { let age = t - at; if age >= TRAP_WAIT && age - dt < TRAP_WAIT && let Some(g) = near(q.x, q.z) { cues.push(Cue::Snap(g)); bursts.push((DVec3::new(q.x, q.top + 0.1, q.z), DVec3::Y, Kind::Dust)) } }
+        for q in &level.presses { let age = q.age(t); if age >= PRESS_FALL && age - dt < PRESS_FALL && let Some(g) = near(q.x, q.z) { cues.push(Cue::Slam(if q.side == 0.0 { Mat::Metal } else { Mat::Wood }, g)); bursts.push((DVec3::new(q.x, q.top + 0.1, q.z), DVec3::Y * 1.2, Kind::Dust)) } }
         for s in &level.surfaces { if let (Motion::Flip { period, .. }, Some(age)) = (s.motion, s.flip_age(t)) && let Some(g) = near(s.x, s.z) { let warn = period - FLIP_WARN; if age >= warn && age - dt < warn { cues.push(Cue::Creak(g)) } } }
         self.cues.extend(cues); for (p, v, k) in bursts { self.particles.burst(p, v, k) }
     }
@@ -91,8 +94,8 @@ impl Game {
         // the sun's shadow follows the action, moving in whole texels so edges do not crawl
         let r = &self.ride; let sun = DVec3::from(SUN_DIR); let fall = self.phase == Phase::Fall; let mut at = if fall { DVec3::new(self.watch.x, r.last_top, self.watch.z) } else { self.wheel.translation }; if self.phase == Phase::Ride { at += DVec3::new(r.heading.sin(), 0.0, -r.heading.cos()) * tier.shadow_span() * 0.35 }
         let texel = 2.0 * tier.shadow_span() / tier.shadow_size() as f64; let sx = DVec3::new(-sun.z, 0.0, sun.x).normalize(); let sy = sun.cross(sx); let snap = |v: f64| cheese_core::geo::round(v / texel) * texel; let target = sx * snap(at.dot(sx)) + sy * snap(at.dot(sy)) + sun * at.dot(sun);
-        let l = self.anim.life; let q = DQuat::from_mat3(&cam).as_quat(); let bits = |k| self.particles.instances(k, q);
+        let since = |v: &[f64]| v.iter().map(|at| if at.is_finite() { (r.t - at) as f32 } else { -1.0 }).collect(); let l = self.anim.life; let q = DQuat::from_mat3(&cam).as_quat(); let bits = |k| self.particles.instances(k, q);
         Frame { time: r.t as f32, camera: m(&DAffine3 { matrix3: cam, translation: rig.pos }), fov: rig.fov as f32, sun: (target + sun * 32.0).as_vec3(), sun_target: target.as_vec3(), mouse: m(&self.mouse), wheel: m(&self.wheel), bones: self.anim.bones().iter().map(m).collect(), breath: l.breath as f32, blink: l.blink as f32, whisk: l.whisk as f32, whisk_fwd: l.whisk_fwd as f32, drag: l.drag.as_vec3(),
-            focus: (rig.pos.distance(self.mouse.translation) - 0.05) as f32, focus_range: (1.2 + (1.0 - rig.s.focus) * 20.0) as f32, bokeh: (rig.s.focus * 2.4) as f32, crumbs: bits(Kind::Crumbs), dust: bits(Kind::Dust), sparks: bits(Kind::Sparks), touched: r.touched.iter().map(|at| if at.is_finite() { (r.t - at) as f32 } else { -1.0 }).collect() }
+            focus: (rig.pos.distance(self.mouse.translation) - 0.05) as f32, focus_range: (1.2 + (1.0 - rig.s.focus) * 20.0) as f32, bokeh: (rig.s.focus * 2.4) as f32, crumbs: bits(Kind::Crumbs), dust: bits(Kind::Dust), sparks: bits(Kind::Sparks), touched: since(&r.touched), sprung: since(&r.sprung) }
     }
 }

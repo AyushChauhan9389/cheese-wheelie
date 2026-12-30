@@ -6,7 +6,8 @@ fn pose(p: DVec3, q: DQuat) -> Pose { let q = q.as_quat(); Pose::from_parts(v(p)
 fn world(b: &RigidBody) -> DAffine3 { let (t, q) = (b.translation(), b.rotation()); DAffine3::from_rotation_translation(DQuat::from_xyzw(q.x as f64, q.y as f64, q.z as f64, q.w as f64).normalize(), DVec3::new(t.x as f64, t.y as f64, t.z as f64)) }
 pub struct Tumble { bodies: RigidBodySet, colliders: ColliderSet, pipeline: PhysicsPipeline, params: IntegrationParameters, islands: IslandManager, broad: BroadPhaseBvh, narrow: NarrowPhase, joints: ImpulseJointSet, multi: MultibodyJointSet, soft: SoftBodySet, ccd: CCDSolver, live: Option<(RigidBodyHandle, RigidBodyHandle)>, acc: f64, /// sliding and falling decks: surface, collider, resting place
     moving: Vec<(usize, ColliderHandle, Vector)>, /// turning beams, by sweeper
-    beams: Vec<ColliderHandle> }
+    beams: Vec<ColliderHandle>, /// weights and paws, then both halves of each fence
+    slams: Vec<ColliderHandle>, fences: Vec<[ColliderHandle; 2]> }
 pub struct Moved { pub wheel: DAffine3, /// origin between the feet
     pub mouse: DAffine3, pub centre: DVec3, /// hardest knock the wheel took this frame
     pub hit: f64 }
@@ -17,7 +18,7 @@ impl Tumble {
             let (f, e) = if s.mat == Mat::Metal { (0.5, 0.25) } else { (0.8, 0.15) };
             match s.kind {
                 Kind::Arc { radius, h0, turn, top, rise } => { let n = 14; let sg = turn.signum(); let l = turn.abs() * (radius + s.width / 2.0) / n as f64; for i in 0..n { let k = (i as f64 + 0.5) / n as f64; let h = h0 + turn * k; let top = top + rise * k; add(cuboid(s.width / 2.0, s.thick / 2.0, l / 2.0), DVec3::new(s.x - h.cos() * sg * radius, top - s.thick / 2.0, s.z - h.sin() * sg * radius), DQuat::from_rotation_y(-h), 0.5, 0.25); } }
-                Kind::Box { length, heading, top } => { let p = DVec3::new(s.x, top - s.thick / 2.0, s.z); let c = add(cuboid(s.width / 2.0, s.thick / 2.0, length / 2.0), p, DQuat::from_rotation_y(-heading), f, e); if matches!(s.motion, Motion::Slide { .. } | Motion::Crumble { .. } | Motion::Flip { .. }) { moving.push((i, c, v(p))) } }
+                Kind::Box { length, heading, top } => { let p = DVec3::new(s.x, top - s.thick / 2.0, s.z); let c = add(cuboid(s.width / 2.0, s.thick / 2.0, length / 2.0), p, DQuat::from_rotation_y(-heading), f, e); if matches!(s.motion, Motion::Slide { .. } | Motion::Lift { .. } | Motion::Crumble { .. } | Motion::Flip { .. }) { moving.push((i, c, v(p))) } }
                 Kind::Ramp { length, heading, y0, y1 } => { let p = ((y1 - y0) / length).atan(); add(cuboid(s.width / 2.0, s.thick / 2.0, length / 2.0 / p.cos()), DVec3::new(s.x, (y0 + y1) / 2.0 - s.thick / 2.0, s.z), DQuat::from_rotation_y(-heading) * DQuat::from_rotation_x(p), f, e); }
             }
         }
@@ -26,7 +27,9 @@ impl Tumble {
         for b in level.blocks.iter().chain(&level.solids) { let tilt = b.rise.atan(); let up = DVec3::Y * (b.h / 2.0); add(cuboid(b.across, b.h / 2.0, b.along / tilt.cos()), DVec3::new(b.x, b.base, b.z) + up, DQuat::from_rotation_y(-b.heading) * DQuat::from_rotation_x(tilt), 0.6, 0.3); }
         for b in &level.bumpers { add(ColliderBuilder::cylinder(BUMPER_H as f32 / 2.0, BUMPER_R as f32), DVec3::new(b.x, b.top + BUMPER_H / 2.0, b.z), DQuat::IDENTITY, 0.5, 0.8); }
         let beams = level.sweepers.iter().map(|q| add(cuboid(q.length / 2.0, SWEEP_R, SWEEP_R), DVec3::new(q.x, q.top + SWEEP_H, q.z), DQuat::IDENTITY, 0.5, 0.3)).collect();
-        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving, beams }
+        let slams = level.presses.iter().map(|q| add(cuboid(q.across, 0.5, q.along), DVec3::new(q.x, q.top + PRESS_UP + 0.5, q.z), DQuat::from_rotation_y(-q.heading), 0.6, 0.1)).collect();
+        let fences = level.gates.iter().map(|q| [0; 2].map(|_| add(cuboid(q.wide / 2.0, FENCE_H / 2.0, FENCE_THICK), DVec3::new(q.x, q.top - 60.0, q.z), DQuat::from_rotation_y(-q.heading), 0.6, 0.3))).collect();
+        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving, beams, slams, fences }
     }
     pub fn start(&mut self, r: &Ride, wheel: DAffine3, mouse: DAffine3) {
         self.stop(); self.acc = 0.0; let f = DVec3::new(r.heading.sin(), 0.0, -r.heading.cos()); let rt = DVec3::new(-f.z, 0.0, f.x); let lean = [r.lean, r.lean_rate, 1.0].into_iter().find(|v| *v != 0.0).unwrap_or(1.0); let side = sign(lean);
@@ -40,7 +43,9 @@ impl Tumble {
     }
     pub fn step(&mut self, dt: f64, r: &Ride) -> Option<Moved> {
         let (w, m) = self.live?;
-        for &(i, c, p) in &self.moving { let s = &r.level.surfaces[i]; let [x, z] = s.offset(r.t); let gone = matches!(s.motion, Motion::Crumble { hold } if r.t > r.touched[i] + hold) || s.flip_age(r.t).is_some_and(|a| a < FLIP_TURN); self.colliders[c].set_translation(p + Vector::new(x as f32, if gone { -60.0 } else { 0.0 }, z as f32)) }
+        for &(i, c, p) in &self.moving { let s = &r.level.surfaces[i]; let [x, z] = s.offset(r.t); let gone = matches!(s.motion, Motion::Crumble { hold } if r.t > r.touched[i] + hold) || s.flip_age(r.t).is_some_and(|a| a < FLIP_TURN); self.colliders[c].set_translation(p + Vector::new(x as f32, if gone { -60.0 } else { s.rise(r.t) as f32 }, z as f32)) }
+        for (q, c) in r.level.presses.iter().zip(&self.slams) { self.colliders[*c].set_translation(v(DVec3::new(q.x, q.top + q.gap(r.t) + 0.5, q.z))) }
+        for (q, c) in r.level.gates.iter().zip(&self.fences) { for (c, e) in c.iter().zip([-1.0, 1.0]) { let side = q.slit(r.t) + e * (q.open + q.wide / 2.0); self.colliders[*c].set_translation(v(DVec3::new(q.x + q.heading.cos() * side, q.top + FENCE_H / 2.0, q.z + q.heading.sin() * side))) } }
         for (q, c) in r.level.sweepers.iter().zip(&self.beams) { let (s, co) = q.angle(r.t).sin_cos(); let l = q.length / 2.0; self.colliders[*c].set_position(pose(DVec3::new(q.x + co * l, q.top + SWEEP_H, q.z + s * l), DQuat::from_rotation_y(-q.angle(r.t)))) }
         self.acc = (self.acc + dt).min(0.1); let mut hit = 0f64;
         while self.acc >= 1.0 / 120.0 { let v0 = self.bodies[w].linvel(); self.pipeline.step(Vector::new(0.0, -15.0, 0.0), &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders, &mut self.joints, &mut self.multi, &mut self.soft, &mut self.ccd, &(), &());

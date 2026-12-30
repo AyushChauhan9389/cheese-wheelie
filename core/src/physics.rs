@@ -46,7 +46,7 @@ pub fn ground_at(level: &Level, x: f64, z: f64, below: f64, solid: bool, t: f64,
                 match s.kind { Kind::Ramp { y0, y1, .. } => y0 + (y1 - y0) * (f / length + 0.5), Kind::Box { top, .. } => top, Kind::Arc { .. } => unreachable!() }
             }
         };
-        put(Ground { y, id, mat: s.mat, thick: s.thick, omega: 0.0, cx: 0.0, cz: 0.0, slide: s.velocity(t, on) }, below);
+        put(Ground { y: y + s.rise(t), id, mat: s.mat, thick: s.thick, omega: 0.0, cx: 0.0, cz: 0.0, slide: s.velocity(t, on) }, below);
     }
     for s in &level.turntables {
         id += 1;
@@ -61,6 +61,10 @@ pub fn ground_at(level: &Level, x: f64, z: f64, below: f64, solid: bool, t: f64,
         id += 1; let (dx, dz) = (x - b.x, z - b.z); if dx.abs().max(dz.abs()) > b.along + b.across + 0.5 { continue } let (s, c) = b.heading.sin_cos(); let (f, r) = (dx * s - dz * c, dx * c + dz * s);
         if f.abs() < b.along + W * 0.6 && r.abs() < b.across + W * 0.6 { put(Ground { y: b.base + b.rise * f + b.h, id, mat: Mat::Wood, thick: b.h, omega: 0.0, cx: 0.0, cz: 0.0, slide: [0.0; 2] }, f64::INFINITY) }
     }
+    for q in level.gates.iter().filter(|_| solid) {
+        id += 1; let (dx, dz) = (x - q.x, z - q.z); if dx.abs().max(dz.abs()) > q.wide + 1.0 { continue } let (s, c) = q.heading.sin_cos(); let (f, r) = (dx * s - dz * c, dx * c + dz * s);
+        if f.abs() < FENCE_THICK + W * 0.6 && r.abs() < q.wide + 0.1 && (r - q.slit(t)).abs() > q.open - W * 0.6 { put(Ground { y: q.top + FENCE_H, id, mat: Mat::Metal, thick: FENCE_H, omega: 0.0, cx: 0.0, cz: 0.0, slide: [0.0; 2] }, f64::INFINITY) }
+    }
     best
 }
 
@@ -71,12 +75,15 @@ pub fn at_finish(l: &Level, x: f64, y: f64, z: f64) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Crash { Topple, Fall, Log, Bonk, Sweep, Goo, Ball }
+pub enum Crash { Topple, Fall, Log, Bonk, Sweep, Goo, Ball, /// a mousetrap
+    Trap, /// something heavy from above
+    Press }
 #[derive(Clone, Copy, Debug)]
 pub enum Event { Crash(Crash), Hop(Mat), Land { impact: f64, mat: Mat }, Bump, Win, Bounce, /// a crumbling deck starts to give
     Crack, /// rolled into sticky cheese
     Squelch, /// thrown back by a bumper
-    Boing }
+    Boing, /// a mousetrap was set off
+    Click }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input { pub lean: f64, pub throttle: f64, pub jump: bool }
 
@@ -86,13 +93,14 @@ pub struct Ride {
     pub x: f64, pub y: f64, pub z: f64, pub heading: f64, pub v: f64, pub vy: f64, pub lean: f64, pub lean_rate: f64, pub roll: f64, pub wx: f64, pub wz: f64,
     pub grounded: bool, pub air_t: f64, jump_t: f64, pub surface: Mat, surf_v: [f64; 2], omega: f64,
     slope: f64, pub steer: f64, pub done: bool, pub crash: Option<Crash>, pub last_top: f64, /// when each deck was first ridden on, infinite for never
-    pub touched: Vec<f64>, slipping: bool, sticky: bool,
+    pub touched: Vec<f64>, /// when each mousetrap was last set off, infinite for never
+    pub sprung: Vec<f64>, slipping: bool, sticky: bool,
 }
 struct Profile { foot: f64, hit: Option<Ground>, wall: bool }
 
 impl Ride {
     pub fn new(level: Arc<Level>) -> Self {
-        let mut r = Ride { touched: vec![f64::INFINITY; level.surfaces.len()], slipping: false, sticky: false, level, t: 0.0, events: vec![], seed: 7, x: 0.0, y: 0.0, z: 0.0, heading: 0.0, v: 0.0, vy: 0.0, lean: 0.0, lean_rate: 0.0, roll: 0.0, wx: 0.0, wz: 0.0,
+        let mut r = Ride { touched: vec![f64::INFINITY; level.surfaces.len()], sprung: vec![f64::INFINITY; level.traps.len()], slipping: false, sticky: false, level, t: 0.0, events: vec![], seed: 7, x: 0.0, y: 0.0, z: 0.0, heading: 0.0, v: 0.0, vy: 0.0, lean: 0.0, lean_rate: 0.0, roll: 0.0, wx: 0.0, wz: 0.0,
             grounded: true, air_t: 0.0, jump_t: -1.0, surface: Mat::Wood, surf_v: [0.0; 2], omega: 0.0, slope: 0.0, steer: 0.0, done: false, crash: None, last_top: 0.0 };
         r.reset(r.level.checkpoints[0]); r
     }
@@ -101,7 +109,7 @@ impl Ride {
         self.x = cp.x; self.y = cp.y; self.z = cp.z; self.heading = cp.heading;
         self.v = 0.0; self.vy = 0.0; self.lean = 0.0; self.lean_rate = 0.0; self.roll = 0.0; self.wx = 0.0; self.wz = 0.0;
         self.grounded = true; self.air_t = 0.0; self.jump_t = -1.0; self.surface = Mat::Wood; self.surf_v = [0.0; 2]; self.omega = 0.0;
-        self.slope = 0.0; self.steer = 0.0; self.done = false; self.crash = None; self.last_top = cp.y; self.touched.fill(f64::INFINITY); self.slipping = false; self.sticky = false;
+        self.slope = 0.0; self.steer = 0.0; self.done = false; self.crash = None; self.last_top = cp.y; self.touched.fill(f64::INFINITY); self.sprung.fill(f64::INFINITY); self.slipping = false; self.sticky = false;
     }
     pub fn panic(&self) -> f64 { (((self.lean + self.lean_rate * 0.18).abs() - 0.3) / (LIMIT - 0.3)).clamp(0.0, 1.0) }
     fn rand(&mut self) -> f64 { self.seed = (self.seed * 16807) % 2147483647; self.seed as f64 / 2147483647.0 - 0.5 }
@@ -213,6 +221,17 @@ impl Ride {
                 let (dx, dz) = (self.x + fx * k - q.x, self.z + fz * k - q.z); let along = (dx * c + dz * s).clamp(0.0, q.length);
                 if (dx - along * c).hypot(dz - along * s) < SWEEP_R + W * 0.8 { let v = q.omega * along; self.wx -= s * v * 1.2; self.wz += c * v * 1.2; self.lean_rate += sign(-s * v * rx + c * v * rz) * 3.0; return self.fail(Crash::Sweep) }
             }
+        }
+        // ---- mousetraps ----
+        for (i, q) in level.traps.iter().enumerate() {
+            let (dx, dz) = (self.x - q.x, self.z - q.z); if dx.abs().max(dz.abs()) > 2.0 || self.y < q.top - 0.3 || self.y > q.top + 0.5 { continue } let (s, c) = q.heading.sin_cos();
+            let on = [-0.38, 0.0, 0.38].iter().any(|k| { let (dx, dz) = (dx + fx * k, dz + fz * k); (dx * s - dz * c).abs() < TRAP_ALONG && (dx * c + dz * s).abs() < TRAP_ACROSS + W * 0.5 }); if !on { continue } let age = t - self.sprung[i];
+            if !(0.0..TRAP_SHUT).contains(&age) { if self.grounded { self.sprung[i] = t; self.events.push(Event::Click) } } else if (TRAP_WAIT..TRAP_WAIT + 0.10).contains(&age) { self.vy = 2.6; self.lean_rate += self.rand() * 6.0; return self.fail(Crash::Trap) }
+        }
+        // ---- presses and paws: caught below while they fall, a wall afterwards ----
+        for q in &level.presses {
+            let (dx, dz) = (self.x - q.x, self.z - q.z); if dx.abs().max(dz.abs()) > q.across + q.along + 1.0 || self.y < q.top - 0.5 || self.y + 1.95 * self.lean.cos() < q.top + q.gap(t) { continue } let (s, c) = q.heading.sin_cos();
+            if [-0.42, 0.0, 0.42].iter().any(|k| { let (dx, dz) = (dx + fx * k, dz + fz * k); (dx * s - dz * c).abs() < q.along && (dx * c + dz * s).abs() < q.across + W * 0.6 }) { let falling = q.age(t) < PRESS_FALL + 0.05; self.vy = 0.0; self.wx *= 0.3; self.wz *= 0.3; return self.fail(if falling { Crash::Press } else { Crash::Bonk }) }
         }
         // ---- padded side walls ----
         for b in level.blocks.iter().chain(&level.solids).filter(|b| b.wall != 0.0) {

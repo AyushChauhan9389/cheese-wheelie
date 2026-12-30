@@ -17,7 +17,7 @@ fn matches_the_web_game() {
             }
         }
         let ev: Vec<String> = r.events.iter().map(|e| match e {
-            Event::Crash(c) => format!("crash:{}", format!("{c:?}").to_lowercase()), Event::Hop(_) => "hop".into(), Event::Land { .. } => "land".into(), Event::Bump => "bump".into(), Event::Win => "win".into(), Event::Bounce | Event::Crack | Event::Squelch | Event::Boing => unreachable!("Classic has none of these"),
+            Event::Crash(c) => format!("crash:{}", format!("{c:?}").to_lowercase()), Event::Hop(_) => "hop".into(), Event::Land { .. } => "land".into(), Event::Bump => "bump".into(), Event::Win => "win".into(), Event::Bounce | Event::Crack | Event::Squelch | Event::Boing | Event::Click => unreachable!("Classic has none of these"),
         }).collect();
         assert_eq!(ev, run.events, "run {n}");
     }

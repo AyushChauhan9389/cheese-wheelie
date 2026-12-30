@@ -12,7 +12,9 @@ A mouse balancing on a wheel of cheese, above the clouds. A native desktop game 
 - Test: `cargo test`, and `cargo test --release --manifest-path core/Cargo.toml` for the maps, bots and obstacles
 - Installer for players: `python tools/bundle.py`, with [Inno Setup](https://jrsoftware.org/isinfo.php)
 
-Maps come from codes such as `HARD-K7QF2M`. If the generator changes, raise `VERSION` in `core/src/generate.rs`.
+Maps come from codes such as `HARD-K7QF2M`. If the generator changes, raise `VERSION` in `core/src/generate.rs`. Each of the 20 official maps has a trap that no other has; `cargo run --release --example tour` in `core/` says how hard they are.
+
+The 20 official maps before these are under Legacy. Their generator is gone: the server keeps their layouts, and their times stay with version 5.
 
 ## Server and bucket
 Maps and accounts come from the server, pictures and models from a bucket. After changing anything in `assets/`:

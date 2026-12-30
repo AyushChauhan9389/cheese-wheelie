@@ -116,3 +116,43 @@ pub fn stand(height: f64, width: Option<f64>, paint: [f64; 3]) -> Vec<Mesh> {
         Some(w) => { for x in [-1.0, 1.0] { p.m = at(x * w / 2.0, y, 1.8); p.plate(0.4, 0.6, y + 0.6, Plate { chamfer: 0.04, bottom: true, nx: 1, nz: Some(1), us: 0.12, ..Default::default() }) } p.m = at(0.0, y + 0.02, 2.3); p.plate(w + 0.8, 1.6, 0.30, Plate { chamfer: 0.05, bottom: true, nx: 4, nz: Some(2), us: 0.12, ..Default::default() }) }
     } done(vec![(Skin::Paint, p), (Skin::Steel, s)])
 }
+/// A mousetrap lying flat: the board with its spring and bait, then the bar, lying back towards +Z from the hinge at the origin. The hinge is on the board's middle.
+pub const TRAP_HINGE: f64 = 0.075;
+pub fn mousetrap() -> [Vec<Mesh>; 2] {
+    let (mut w, mut s, mut p, mut bar) = (Geo::new(), Geo::new(), Geo::new(), Geo::new()); let (l, x) = (TRAP_ALONG, TRAP_ACROSS); w.tint = [1.05, 0.90, 0.70];
+    for k in 0..3 { w.m = at(-x + x * 2.0 / 3.0 * (k as f64 + 0.5), 0.045, l); w.timber(l * 2.0, x * 2.0 / 3.0 - 0.006, 0.06, Timber { row: k as f64, u0: 0.3 * k as f64, seed: k as f64 + 3.0, ..Default::default() }) }
+    s.tint = STEEL; for q in [-1.0, 1.0] { for k in 0..7 { let a = q * (0.14 + 0.032 * k as f64); s.m = at(a, TRAP_HINGE, 0.0) * DMat4::from_rotation_z(PI / 2.0); turned(&mut s, &[[0.030, -0.011], [0.050, -0.011], [0.050, 0.011], [0.030, 0.011]], 16) } } s.m = DMat4::IDENTITY; rod(&mut s, [-x + 0.04, TRAP_HINGE, 0.0], [x - 0.04, TRAP_HINGE, 0.0], 0.016, 8);
+    s.tint = [0.90, 0.72, 0.36]; s.m = at(0.0, 0.075, -0.16); s.plate(0.34, 0.26, 0.012, Plate { bottom: true, us: 0.3, chamfer: 0.004, ..Default::default() }); s.m = DMat4::IDENTITY; p.aux = FRESH; p.tint = YELLOW; p.m = at(0.0, 0.15, -0.22); p.plate(0.18, 0.15, 0.075, Plate { chamfer: 0.012, bottom: true, us: 0.1, ..Default::default() });
+    p.tint = RED; p.m = at(0.0, 0.049, -l + 0.14); p.plate(x * 2.0 - 0.02, 0.10, 0.01, Plate { us: 0.1, ..Default::default() });
+    bar.tint = [0.95, 0.93, 0.90]; let (e, far) = (x - 0.07, l - 0.07); for (a, b) in [([-e, 0.0, 0.0], [-e, 0.0, far]), ([-e, 0.0, far], [e, 0.0, far]), ([e, 0.0, far], [e, 0.0, 0.0])] { rod(&mut bar, a, b, 0.026, 10) } for q in [-e, e] { bar.dome(q, 0.0, far, 0.027, 0.027, Ax::Z, 10) }
+    [done(vec![(Skin::Wood, w), (Skin::Steel, s), (Skin::Paint, p)]), done(vec![(Skin::Steel, bar)])]
+}
+/// The weight of a press, its underside at the origin, and the frame it runs in, standing on the deck. `along` and `across` are half sizes.
+pub fn press(along: f64, across: f64, paint: [f64; 3]) -> [Vec<Mesh>; 2] {
+    let (mut p, mut s, mut f, mut b) = (Geo::new(), Geo::new(), Geo::new(), Geo::new()); let h = 1.05; p.aux = FRESH; p.tint = paint; p.m = at(0.0, h, along); p.plate(across * 2.0, along * 2.0, h - 0.30, Plate { chamfer: 0.05, nx: 3, nz: Some(2), us: 0.12, ..Default::default() });
+    let n = 10; for k in 0..n { p.tint = if k % 2 == 0 { YELLOW } else { [0.10, 0.10, 0.11] }; let w = across * 2.04 / n as f64; p.m = at(-across * 1.02 + w * (k as f64 + 0.5), 0.30, along * 1.03); p.plate(w, along * 2.06, 0.22, Plate { chamfer: 0.004, nx: 1, nz: Some(1), us: 0.12, ..Default::default() }) }
+    s.tint = DARK; s.m = at(0.0, 0.09, along * 0.96); s.plate(across * 1.94, along * 1.92, 0.09, Plate { chamfer: 0.02, bottom: true, us: 0.3, ..Default::default() }); s.m = DMat4::IDENTITY; s.tint = STEEL; for x in [-across * 0.45, across * 0.45] { rod(&mut s, [x, h - 0.05, 0.0], [x, h + PRESS_UP + 0.9, 0.0], 0.13, 18); s.dome(x, h + PRESS_UP + 0.9, 0.0, 0.13, 0.05, Ax::Y, 18) }
+    let (e, top) = (across + 0.45, PRESS_UP + 1.9); f.aux = FRESH; f.tint = paint; for x in [-e, e] { f.m = at(x, top, 0.16); f.plate(0.32, 0.32, top + 0.5, Plate { chamfer: 0.03, bottom: true, nx: 1, nz: Some(1), us: 0.12, ..Default::default() }) } f.m = at(0.0, top, 0.34); f.plate(e * 2.0 + 0.5, 0.68, 0.45, Plate { chamfer: 0.05, bottom: true, nx: 4, nz: Some(1), us: 0.12, ..Default::default() });
+    b.tint = DARK; for x in [-across * 0.45, across * 0.45] { b.m = at(x, top, 0.0); turned(&mut b, &[[0.15, -0.50], [0.24, -0.50], [0.24, 0.06], [0.15, 0.06]], 20) } [done(vec![(Skin::Paint, p), (Skin::Steel, s)]), done(vec![(Skin::Paint, f), (Skin::Steel, b)])]
+}
+/// A cat's paw with its pads at the origin, toes towards -X, and an arm that goes over the edge on the +X side and down into the clouds.
+pub fn paw(along: f64, across: f64) -> Vec<Mesh> {
+    const FUR: [f64; 3] = [0.92, 0.42, 0.07]; const STRIPE: [f64; 3] = [0.50, 0.17, 0.03]; const SOCK: [f64; 3] = [0.92, 0.88, 0.80]; let mut g = Geo::new(); g.aux = FRESH; let mut egg = |c: [f64; 3], r: [f64; 3], tint: [f64; 3]| { g.tint = tint; let (n, m) = (24usize, 14usize); let mut prev: Option<Vec<u32>> = None; // flattened below
+        for j in 0..=m { let b = (0.01 + 0.98 * j as f64 / m as f64) * PI; let row: Vec<u32> = (0..=n).map(|i| { let a = i as f64 / n as f64 * TAU; let d = DVec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin()); g.v(DVec3::new(c[0] + d.x * r[0], (c[1] + d.y * r[1]).max(0.0), c[2] + d.z * r[2]), DVec3::new(d.x / r[0], d.y / r[1], d.z / r[2]), a * 0.12, b * 0.12, 1.0, 0.0) }).collect(); if let Some(q) = prev { for i in 0..n { g.q(q[i], q[i + 1], row[i + 1], row[i]) } } prev = Some(row) } };
+    egg([across * 0.15, 0.42, 0.0], [across * 0.95, 0.46, along * 0.92], FUR); for k in 0..4 { let z = (k as f64 - 1.5) * along * 0.52; let x = -across * if k == 0 || k == 3 { 0.62 } else { 0.78 }; egg([x, 0.24, z], [across * 0.34 + 0.06, 0.26, along * 0.205], SOCK) }
+    // the arm, in rings of fur and stripes
+    let path = |t: f64| { let a = (t * 1.6).min(1.0) * PI / 2.0; let r = 1.5; let x0 = across * 0.3; if t < 0.625 { DVec3::new(x0 + r * 1.25 * a.sin(), 0.62 + r * 0.55 * (a * 2.0).sin() * 0.8 - (1.0 - a.cos()) * 0.9, 0.0) } else { DVec3::new(x0 + r * 1.25, -0.28 - (t - 0.625) * 30.0, 0.0) } };
+    let rings = 40; for k in 0..rings { let (a, b) = (k as f64 / rings as f64, (k + 1) as f64 / rings as f64); g.tint = if k % 5 < 2 { STRIPE } else { FUR }; let wide = along * (0.70 + 0.28 * a); g.tube(&[path((a - 0.012).max(0.0)), path((a + b) / 2.0), path(b + 0.012)], wide + 0.004 * (k % 2) as f64, Tube { sides: 20, u_len: 1.0, closed: false, up: Some(DVec3::Z) }) }
+    let (mut c, mut out) = (Geo::new(), vec![]); c.tint = [0.93, 0.90, 0.84]; for k in 0..4 { let z = (k as f64 - 1.5) * along * 0.50; let x = -across * if k == 0 || k == 3 { 0.86 } else { 0.98 } - 0.05; rod(&mut c, [x, 0.16, z], [x - 0.13, 0.07, z], 0.030, 8); c.dome(x - 0.13, 0.07, z, 0.030, 0.09, Ax::NegX, 8) } out.extend(done(vec![(Skin::Paint, g), (Skin::Steel, c)])); out
+}
+/// Half of a sliding fence, from its edge at the origin along -X.
+pub fn fence(length: f64, paint: [f64; 3]) -> Vec<Mesh> {
+    let (mut p, mut s) = (Geo::new(), Geo::new()); p.aux = FRESH; let (h, t) = (FENCE_H, FENCE_THICK); let n = (length / 0.34).round().max(1.0) as usize; let w = length / n as f64;
+    for k in 0..n { p.tint = if k == 0 { RED } else if k % 2 == 0 { paint } else { WHITE }; let x = -w * (k as f64 + 0.5); let y = h - if k % 2 == 0 { 0.0 } else { 0.10 }; p.m = at(x, y, t * 0.6); p.plate(w - 0.025, t * 1.2, y - 0.05, Plate { chamfer: 0.03, bottom: true, nx: 1, nz: Some(1), us: 0.12, ..Default::default() }) }
+    s.tint = STEEL; for y in [0.30, h - 0.38] { for z in [-t * 0.8, t * 0.8] { rod(&mut s, [-0.02, y, z], [-length, y, z], 0.035, 8) } } done(vec![(Skin::Paint, p), (Skin::Steel, s)])
+}
+/// What a lift stands on: the outer tube, which stays, and the rod, which moves with the deck. The origin is the middle of the deck on top.
+pub fn piston(paint: [f64; 3], thick: f64) -> [Vec<Mesh>; 2] {
+    let (mut p, mut s) = (Geo::new(), Geo::new()); p.aux = FRESH; for (k, y) in [-1.0, -3.0, -5.0, -7.0].into_iter().enumerate() { p.tint = if k % 2 == 0 { paint } else { WHITE }; p.lathe(0.0, 0.0, &[[0.50, y - 2.0], [0.50, y - 0.06], [0.44, y], [0.27, y]], Lathe { seg: 32, us: Some(0.07), ..Default::default() }) }
+    s.tint = STEEL; turned(&mut s, &[[0.26, -3.5], [0.26, -thick - 0.18], [0.70, -thick - 0.10], [0.70, -thick]], 28); [done(vec![(Skin::Paint, p)]), done(vec![(Skin::Steel, s)])]
+}

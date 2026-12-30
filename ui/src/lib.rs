@@ -42,12 +42,12 @@ impl View {
     /// Part of a menu row: `from` and `to` run from 0 to 1 across it.
     fn cell(self, rows: f64, i: f64, w: f64, from: f64, to: f64) -> Rect { let (top, head, row, gap) = self.menu(rows); let g = gap + 6.0; let x = from * (w + g); self.whole(Rect { x: self.left() + x, y: top + head + i * (row + gap), w: to * (w + g) - g - x, h: row }) }
     pub fn menu_item(self, i: usize) -> Rect { let w = (self.menu(5.0).2 * 5.9).clamp(330.0, 480.0); self.cell(5.0, i as f64, w, 0.0, 1.0) }
-    /// The stock maps: 20 cards in rows of five, then the Random map and Back buttons beside the heading.
+    /// The stock maps: 20 cards in rows of five, then the Random map, Back, Online and Legacy buttons beside the heading.
     pub fn stock(self, i: usize) -> Rect {
         let f = self.vw(4.4, 40.0, 70.0); let head = (f * 1.1).max(56.0) + self.vh(2.6, 8.0, 26.0); let gap = self.vh(2.4, 9.0, 22.0); let left = self.left().min(self.w * 0.05); let w = (self.w - left * 2.0 - gap * 4.0) / 5.0;
         let h = ((self.h - head - gap * 3.0 - self.vh(9.0, 30.0, 110.0)) / 4.0).min(w * 0.72); let top = (self.h - head - h * 4.0 - gap * 3.0) / 2.0;
         let end = left + w * 5.0 + gap * 4.0; let bh = self.vh(8.6, 48.0, 72.0); let (random, back, online) = if self.w < 1100.0 { (bh * 3.1, bh * 2.4, bh * 2.8) } else { (bh * 4.3, bh * 2.7, bh * 3.1) }; let side = gap + 6.0;
-        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - side * 2.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
+        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - side * 2.0, y: top, w: online, h: bh }, 23 => Rect { x: end - back - random - online * 2.0 - side * 3.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
     }
     /// The small ranking button in the corner of a stock map, wider when it shows a place.
     pub fn rank(self, i: usize, place: Option<u32>) -> Rect { let r = self.stock(i); let h = (r.h * 0.22).max(24.0); let w = h * if place.is_some() { 2.25 } else { 1.3 }; Rect { x: r.x + r.w - w - r.h * 0.06, y: r.y + r.h * 0.045, w, h } }
@@ -175,8 +175,8 @@ impl Ui {
         let (look, icon, label) = match i { 0..=2 => (if i == chosen { Look::Cheese } else { Look::Blue }, Icon::None, ["Easy", "Normal", "Hard"][i]), 4 => (Look::Blue, Icon::Dice, "Roll"), 5 => (Look::Cheese, Icon::Play, "Ride this map"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.pick(i), look, icon, label, "", t, false)
     }
     /// Dimmed background of the stock maps.
-    pub fn stock(&self, v: View) -> Sprite { let c = v.stock(0); let b = v.stock(20); self.draw(v, Self::all(v), &(format!(r#"<rect width="{}" height="{}" fill="{WASH}" fill-opacity=".45"/>"#, v.w, v.h) + &self.heading(v, c.x, b.y, "Maps", ""))) }
-    pub fn stock_button(&self, v: View, i: usize, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, if v.w < 1100.0 { "Random" } else { "Random map" }), 22 => (Look::Blue, Icon::Person, "Online"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
+    pub fn stock(&self, v: View, legacy: bool) -> Sprite { let c = v.stock(0); let b = v.stock(20); self.draw(v, Self::all(v), &(format!(r#"<rect width="{}" height="{}" fill="{WASH}" fill-opacity=".45"/>"#, v.w, v.h) + &self.heading(v, c.x, b.y, if legacy { "Legacy" } else { "Maps" }, ""))) }
+    pub fn stock_button(&self, v: View, i: usize, legacy: bool, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, if v.w < 1100.0 { "Random" } else { "Random map" }), 22 => (Look::Blue, Icon::Person, "Online"), 23 => (Look::Blue, Icon::Map, if legacy { "New" } else { "Legacy" }), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
     /// One stock map. `path` runs from the start to the finish, seen from above; `level` is the difficulty, 0 to 2; `mood` the time of day, 0 to 4.
     #[allow(clippy::too_many_arguments)]
     pub fn card(&self, v: View, i: usize, name: &str, level: usize, mood: usize, kind: &str, path: &[[f64; 2]], best: Option<f64>, place: Option<u32>, t: Touch, focus: bool) -> Sprite {

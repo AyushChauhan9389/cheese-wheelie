@@ -23,7 +23,7 @@ impl Pilot {
         let beam = r.level.sweepers.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < q.length + 3.0);
         if self.steps % if beam { REPLAN / 3 } else { REPLAN } == 0 {
             let hops: &[bool] = if beam { &[false, true] } else { &[false] };
-            let sides: &[f64] = if r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[0.0, -0.9, 0.9] } else { &[0.0] };
+            let close = |x: f64, z: f64| (x - r.x).hypot(z - r.z) < 6.0; let sides: &[f64] = if r.level.gates.iter().any(|q| close(q.x, q.z)) || r.level.presses.iter().any(|q| q.side != 0.0 && close(q.x, q.z)) || r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[0.0, -0.9, 0.9] } else { &[0.0] };
             (_, self.speed, self.hop, self.side) = sides.iter().flat_map(|&q| hops.iter().flat_map(move |&h| SPEEDS.map(|s| (s, h, q)))).map(|(s, h, q)| (self.outlook(r, s, h, q), s, h, q)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("there are speeds");
         }
         self.steps += 1; self.follow(r)

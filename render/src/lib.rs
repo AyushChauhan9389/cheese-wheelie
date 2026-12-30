@@ -20,7 +20,8 @@ impl Tier {
 pub struct Frame { pub time: f32, /// camera to world
     pub camera: Mat4, pub fov: f32, pub sun: Vec3, pub sun_target: Vec3, pub mouse: Mat4, pub wheel: Mat4, pub bones: Vec<Mat4>, pub breath: f32, pub blink: f32, pub whisk: f32, pub whisk_fwd: f32, pub drag: Vec3, pub focus: f32, pub focus_range: f32, pub bokeh: f32, /// placement and strength
     pub crumbs: Vec<(Mat4, f32)>, pub dust: Vec<(Mat4, f32)>, pub sparks: Vec<(Mat4, f32)>, /// seconds since each deck was first ridden on; negative for never
-    pub touched: Vec<f32> }
+    pub touched: Vec<f32>, /// the same for each mousetrap
+    pub sprung: Vec<f32> }
 
 #[repr(C)] #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals { view_proj: Mat4, view: Mat4, cam_world: Mat4, light_vp: Mat4, cam: Vec4, cam_local: Vec4, sun_dir: Vec4, sun_col: Vec4, cloud_r: Vec4, cloud_u: Vec4, cloud_f: Vec4, wind: Vec4, screen: Vec4, life: Vec4, drag: Vec4, flags: Vec4, sky_low: Vec4, sky_high: Vec4, env_tint: Vec4, sun_tint: Vec4 }
@@ -48,7 +49,8 @@ enum Node { World, Fixed(Mat4), Wheel, Mouse, Disc(usize), Gantry(usize), Swing(
     Belt(usize), Sweeper(usize), Fan(usize), Blades(usize), Balloon(usize), Carriage(usize), Gun(usize), Blob(usize), Puddle(usize), /// a side pusher's belt
     Pusher(usize), /// a big gun above a slope, and one of the balls it has sent rolling
     Big(usize), Ball(usize, usize), /// the ground below a big gun's muzzle, turning with the gun, and the ball waiting in the barrel
-    Turret(usize), Load(usize) }
+    Turret(usize), Load(usize), /// the bar of a mousetrap, the falling part of a press or paw, half a fence, a lift
+    Bar(usize), Slam(usize), Fence(usize, bool), Lift(usize) }
 /// Where copies of a mesh stand. All but the first depend on the course.
 enum Where { At(Vec<Node>), Lanterns, Logs(fn(usize) -> Node), Finish(Vec<Mat4>) }
 /// The drawing order, which stays the same for every course.
@@ -59,7 +61,7 @@ type Verts = (Vec<Vertex>, Vec<u32>);
 impl Course {
     pub fn new(level: Arc<Level>) -> Self {
         let built = decks::build(&level); let discs = props::discs(&level).into_iter().map(|t| t.map(|(k, g)| (k, (verts(&g), g.idx)))).collect();
-        let moves = |i: usize| matches!(level.surfaces[i].motion, Motion::Slide { .. } | Motion::Crumble { .. } | Motion::Flip { .. }); let mut gadgets = vec![]; let mut add = |parts: Vec<(decks::Skin, Geo)>, at: Vec<Node>| if !at.is_empty() { for (k, g) in parts { gadgets.push((k, (verts(&g), g.idx), at.clone())) } };
+        let moves = |i: usize| matches!(level.surfaces[i].motion, Motion::Slide { .. } | Motion::Lift { .. } | Motion::Crumble { .. } | Motion::Flip { .. }); let mut gadgets = vec![]; let mut add = |parts: Vec<(decks::Skin, Geo)>, at: Vec<Node>| if !at.is_empty() { for (k, g) in parts { gadgets.push((k, (verts(&g), g.idx), at.clone())) } };
         add(gadgets::barrel(), level.posts.iter().filter(|p| p.barrel).map(|p| Node::Fixed(heading(p.pos[0], p.pos[1] - p.h / 2.0, p.pos[2], p.pos[0] * 7.0))).collect());
         for (i, s) in level.surfaces.iter().enumerate() { if let (Motion::Belt { speed }, Kind::Box { length, .. }) = (s.motion, s.kind) { add(gadgets::belt(s.width - 0.36, length, speed > 0.0), vec![Node::Belt(i)]) } }
         for (i, s) in level.surfaces.iter().enumerate() { let Kind::Box { length, heading: h, top } = s.kind else { continue }; let near = heading(s.x - h.sin() * length / 2.0, top, s.z + h.cos() * length / 2.0, h); match s.motion {
@@ -77,6 +79,10 @@ impl Course {
         for (i, p) in level.puddles.iter().enumerate() { add(gadgets::puddle(p.r), vec![Node::Puddle(i)]) }
         for (i, q) in level.sweepers.iter().enumerate() { add(gadgets::sweeper(q.length), vec![Node::Sweeper(i)]) }
         let [body, blades] = gadgets::fan(); add(body, (0..level.fans.len()).map(Node::Fan).collect()); add(blades, (0..level.fans.len()).map(Node::Blades).collect());
+        let [board, bar] = gadgets::mousetrap(); add(board, level.traps.iter().map(|q| Node::Fixed(heading(q.x, q.top, q.z, q.heading))).collect()); add(bar, (0..level.traps.len()).map(Node::Bar).collect());
+        for (i, q) in level.presses.iter().enumerate() { if q.side != 0.0 { add(gadgets::paw(q.along, q.across), vec![Node::Slam(i)]); continue } let [weight, frame] = gadgets::press(q.along, q.across, paint); add(weight, vec![Node::Slam(i)]); add(frame, vec![Node::Fixed(heading(q.x, q.top, q.z, q.heading))]) }
+        for (i, q) in level.gates.iter().enumerate() { add(gadgets::fence(q.wide + q.amp - q.open + 0.1, paint), vec![Node::Fence(i, false), Node::Fence(i, true)]) }
+        for (i, s) in level.surfaces.iter().enumerate() { if let (Motion::Lift { .. }, Kind::Box { top, heading: h, .. }) = (s.motion, s.kind) { let [tube, rod] = gadgets::piston(paint, s.thick); add(tube, vec![Node::Fixed(heading(s.x, top, s.z, h))]); add(rod, vec![Node::Lift(i)]) } }
         for silk in 0..gadgets::SILK_COUNT { add(gadgets::balloon(silk), (0..level.balloons.len()).filter(|&i| level.balloons[i].silk == silk).map(Node::Balloon).collect()) }
         Course { decks: built.chunks.into_iter().map(|c| (c.skin, (verts(&c.geo), c.geo.idx), if moves(c.surface) { Node::Moving(c.surface) } else { Node::World })).collect(), gadgets, discs, lanterns: built.lanterns.iter().map(|m| Node::Fixed(m.as_mat4())).collect(), level }
     }
@@ -102,10 +108,14 @@ impl Node {
         Node::Ball(i, k) => { let q = &l.rollers[i]; let Some(([x, y, z], d)) = q.ball(l, f.time as f64, k) else { return Mat4::from_translation(Vec3::Y * -900.0) }; heading(x, y, z, q.heading) * Mat4::from_rotation_x(-(d / BALL_R) as f32) }
         Node::Blob(i) => { let q = &l.cannons[i]; let Some([x, y, z]) = q.blob(f.time as f64) else { return loaded(q.age(f.time as f64), q.period).map_or(Mat4::from_translation(Vec3::Y * -900.0), |b| Node::Gun(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, MUZZLE as f32 - b * 0.06, b * 0.6)) * Mat4::from_scale(Vec3::splat(0.84))) }; let wob = (f.time * 26.0).sin() * 0.10; heading(x, y, z, q.heading) * Mat4::from_rotation_x(-f.time * 5.0) * Mat4::from_scale(Vec3::new(1.0 - wob, 1.0 + wob, 1.12)) }
         Node::Puddle(i) => { let p = &l.puddles[i]; let hit = l.cannons.get(i).map_or(9.0, |q| q.age(f.time as f64) - q.reach / q.speed); let k = if hit > 0.0 { 1.0 + 0.16 * ((-hit * 4.0).exp() * (hit * 22.0).cos()) as f32 } else { 1.0 }; heading(p.x, p.top, p.z, p.x * 3.0) * Mat4::from_scale(Vec3::new(k, 1.0, k)) }
-        Node::Moving(i) => { let s = &l.surfaces[i]; let [x, z] = s.offset(f.time as f64); let Motion::Crumble { hold } = s.motion else { return Mat4::from_translation(Vec3::new(x as f32, 0.0, z as f32)) };
+        Node::Moving(i) => { let s = &l.surfaces[i]; let [x, z] = s.offset(f.time as f64); let Motion::Crumble { hold } = s.motion else { return Mat4::from_translation(Vec3::new(x as f32, s.rise(f.time as f64) as f32, z as f32)) };
             let t = f.touched.get(i).copied().unwrap_or(-1.0); if t < 0.0 { return Mat4::IDENTITY } let hold = hold as f32; let shake = (t / hold).min(1.0) * 0.022; let fall = (t - hold).max(0.0); let mid = Vec3::new(s.x as f32, 0.0, s.z as f32); let tilt = fall * if i % 2 == 0 { 0.7 } else { -0.55 };
             Mat4::from_translation(mid + Vec3::new((t * 71.0).sin() * shake, (t * 53.0).sin() * shake - 7.5 * fall * fall, (t * 61.0).sin() * shake)) * Mat4::from_rotation_z(tilt) * Mat4::from_rotation_x(tilt * 0.6) * Mat4::from_translation(-mid) }
         Node::Belt(i) => { let s = &l.surfaces[i]; let Kind::Box { length, heading: h, top } = s.kind else { return Mat4::IDENTITY }; heading(s.x - h.sin() * length / 2.0, top, s.z + h.cos() * length / 2.0, h) }
+        Node::Bar(i) => { let q = &l.traps[i]; let t = f.sprung.get(i).copied().unwrap_or(-1.0) as f64; let half = std::f64::consts::PI; let a = if !(0.0..TRAP_SHUT).contains(&t) { 0.02 } else if t < TRAP_WAIT { 0.04 + (t * 80.0).sin() * 0.03 } else { ((t - TRAP_WAIT) / 0.07).min(1.0) * ((TRAP_SHUT - t) / 0.5).min(1.0) * (half - 0.04) + 0.02 }; heading(q.x, q.top + gadgets::TRAP_HINGE, q.z, q.heading) * Mat4::from_rotation_x(-a as f32) }
+        Node::Slam(i) => { let q = &l.presses[i]; heading(q.x, q.top + q.gap(f.time as f64), q.z, q.heading + if q.side < 0.0 { std::f64::consts::PI } else { 0.0 }) }
+        Node::Fence(i, right) => { let q = &l.gates[i]; let side = q.slit(f.time as f64) + if right { q.open } else { -q.open }; heading(q.x + q.heading.cos() * side, q.top, q.z + q.heading.sin() * side, q.heading + if right { std::f64::consts::PI } else { 0.0 }) }
+        Node::Lift(i) => { let s = &l.surfaces[i]; let Kind::Box { top, heading: h, .. } = s.kind else { return Mat4::IDENTITY }; heading(s.x, top + s.rise(f.time as f64), s.z, h) }
         Node::Sweeper(i) => { let q = &l.sweepers[i]; heading(q.x, q.top, q.z, q.angle(f.time as f64)) }
         Node::Fan(i) => { let q = &l.fans[i]; heading(q.x - q.heading.sin() * q.back, q.top, q.z + q.heading.cos() * q.back, q.heading) }
         Node::Blades(i) => Node::Fan(i).matrix(l, f) * Mat4::from_translation(Vec3::Y * gadgets::FAN_Y as f32) * Mat4::from_rotation_z(f.time * 11.0),

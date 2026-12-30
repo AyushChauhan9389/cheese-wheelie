@@ -65,9 +65,26 @@ fn ride_on(l: Level, from: Spot, secs: f64) -> (Ride, Vec<Event>) { let mut r = 
     let mut l = deck(Motion::Still); l.solid_posts = true; l.posts.push(Pole { pos: [0.75, 0.875, 0.0], r: 0.102, h: 1.75, barrel: false }); let mut r = Ride::new(Arc::new(l)); r.lean = 0.45; for _ in 0..60 { r.step(1.0 / 120.0, Input { lean: 1.0, throttle: 0.0, jump: false }) } assert_eq!(r.crash, Some(Crash::Bonk));
 }
 #[test] fn guns_sweep_the_lanes_in_order() {
-    let l = cheese_core::generate::generate(&"HARD-STILTON".parse().unwrap()); assert!(!l.rollers.is_empty());
+    let l = cheese_core::generate::generate(&"NORMAL-APPENZELL".parse().unwrap()); assert!(!l.rollers.is_empty());
     for first in l.rollers.iter().filter(|q| q.order == 0) {
         let team: Vec<_> = l.rollers.iter().filter(|q| (q.x, q.z) == (first.x, first.z)).collect(); let mut shots: Vec<(f64, f64)> = team.iter().flat_map(|q| (0..6).filter_map(|k| { let (age, _) = q.shot(60.0, k); let t = 60.0 - age + 0.76; let b = q.track(t, 0)?; let (s, c) = q.heading.sin_cos(); Some((60.0 - age, (b[0] - q.x) * c + (b[1] - q.z) * s)) })).collect();
         shots.sort_by(|a, b| a.0.total_cmp(&b.0)); let lanes: Vec<usize> = shots.iter().map(|s| first.lanes.iter().position(|l| (l[0] - s.1).abs() < 1e-6).expect("shot into a lane")).collect(); for w in lanes[..lanes.len() - 2].windows(2) { assert_eq!(w[1], (w[0] + 1) % first.lanes.len(), "{lanes:?}") }
     }
 }
+fn trap() -> Level { let mut l = deck(Motion::Still); l.traps.push(Trap { x: 0.0, z: -6.0, top: 0.0, heading: 0.0 }); l }
+#[test] fn a_mousetrap_catches_whoever_dawdles() {
+    // rolling on at full speed gets away with a click; stopping on the plate does not
+    let (r, all) = go(trap(), 5.0, 1.0); assert!(r.crash.is_none() && all.iter().any(|e| matches!(e, Event::Click)), "{:?}", r.crash);
+    let mut r = Ride::new(Arc::new(trap())); r.reset(Spot { z: -6.0, ..Spot::default() }); for _ in 0..120 { r.step(1.0 / 120.0, Input { lean: -9.0 * r.lean - 1.3 * r.lean_rate, ..Default::default() }) } assert_eq!(r.crash, Some(Crash::Trap));
+}
+fn press(phase: f64, side: f64) -> Level { let mut l = deck(Motion::Still); l.presses.push(Press { x: 0.0, z: 0.0, top: 0.0, heading: 0.0, along: 0.8, across: 1.5, period: 4.0, phase, side }); l }
+#[test] fn a_press_squashes_whoever_is_below() { for side in [0.0, 1.0, -1.0] { let (r, _) = go(press(3.0, side), 2.0, 0.0); assert_eq!(r.crash, Some(Crash::Press)); assert!((1.0..1.0 + PRESS_FALL + 0.01).contains(&r.t), "at {}", r.t) } }
+#[test] fn a_press_that_is_down_is_a_wall_and_one_that_is_up_is_not() {
+    let ahead = |phase: f64| { let mut l = press(phase, 0.0); l.presses[0].z = -4.0; l.presses[0].period = 40.0; go(l, 4.0, 1.0).0 }; assert!(ahead(2.0).crash.is_none() && ahead(2.0).z < -6.0);
+    let mut l = press(0.0, 0.0); l.presses[0].z = -1.5; let (r, _) = go(l, 0.75, 1.0); assert!(r.crash.is_none() || r.crash == Some(Crash::Bonk) || r.crash == Some(Crash::Press));
+}
+#[test] fn a_gate_lets_the_wheel_through_its_opening_only() {
+    let gate = |slit: f64| { let mut l = deck(Motion::Still); l.gates.push(Gate { x: 0.0, z: -8.0, top: 0.0, heading: 0.0, wide: 4.0, open: 0.8, amp: slit, period: 1e9, phase: std::f64::consts::FRAC_PI_2 }); go(l, 5.0, 1.0).0 };
+    assert!(gate(0.0).crash.is_none() && gate(0.0).z < -10.0); let shut = gate(2.0); assert_eq!(shut.crash, Some(Crash::Bonk)); assert!(shut.z > -8.0, "went through the fence, to {}", shut.z);
+}
+#[test] fn a_lift_carries_the_wheel_up_and_down() { let m = Motion::Lift { amp: 0.4, period: 4.0, phase: 0.0 }; let up = go(deck(m), 1.0, 0.0).0; assert!(up.crash.is_none() && (up.y - 0.4).abs() < 0.06, "at {}", up.y); let down = go(deck(m), 3.0, 0.0).0; assert!((down.y + 0.4).abs() < 0.06, "at {}", down.y) }

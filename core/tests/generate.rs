@@ -9,7 +9,7 @@ fn each(d: Difficulty, n: usize, check: impl Fn(&MapCode, Level) + Sync) {
 /// Every corner of every deck, disc and log frame, with how far along the course it is.
 fn sound(c: &MapCode, l: Level) {
     assert_eq!(format!("{:?}", l.surfaces), format!("{:?}", generate(c).surfaces), "{c} is not repeatable");
-    assert!(l.checkpoints.len() >= 3 && l.checkpoints.len() < 12, "{c}: {} checkpoints", l.checkpoints.len());
+    assert!(l.checkpoints.len() >= 3 && l.checkpoints.len() < if l.plan == Plan::Gauntlet { 18 } else { 12 }, "{c}: {} checkpoints", l.checkpoints.len());
     // a point exactly on a rim may round to either side
     let whole = |s: &Surface| if matches!(s.motion, Motion::Flip { .. }) { Surface { motion: Motion::Still, ..*s } } else { *s }; let l = Level { surfaces: l.surfaces.iter().map(whole).collect(), ..l }; // not caught in the middle of a flip
     let ground = |x: f64, z: f64| [(0.0, 0.0), (0.03, 0.0), (-0.03, 0.0), (0.0, 0.03), (0.0, -0.03)].iter().find_map(|(a, b)| ground_at(&l, x + a, z + b, 1e9, false, 0.0, &[])); let under = |s: &Step| { let [x, z] = l.spot(s, 0.0); ground(x, z) };
@@ -74,18 +74,31 @@ fn maps_have_not_changed() {
     let sum = |code: &str| { let l = generate(&code.parse().unwrap()); (l.surfaces.len(), (l.finish.x * 100.0).round() as i64, (l.finish.z * 100.0).round() as i64) };
     assert_eq!([sum("EASY-CHEESE"), sum("NORMAL-CHEESE"), sum("HARD-CHEESE")], GOLDEN);
 }
-const GOLDEN: [(usize, i64, i64); 3] = [(15, 2042, -11020), (19, 8677, -9304), (17, 8742, -4973)];
+const GOLDEN: [(usize, i64, i64); 3] = [(28, -3767, -12355), (37, -5502, -7521), (24, -8969, -7326)];
 /// The maps that ship with the game: 20 different ones, each finishable.
 #[test]
 fn bot_finishes_every_stock_map() {
-    assert_eq!(STOCK.len(), 20); assert_eq!(STOCK.iter().filter(|m| m.code.is_none()).count(), 1); let names: std::collections::HashSet<_> = STOCK.iter().map(|m| &m.name).collect(); assert_eq!(names.len(), 20);
+    assert_eq!(STOCK.len(), 20); assert!(STOCK.iter().all(|m| !stock::legacy(m.code.as_ref()) && stock::version(m.code.as_ref()) == VERSION)); let names: std::collections::HashSet<_> = STOCK.iter().map(|m| &m.name).collect(); assert_eq!(names.len(), 20);
     std::thread::scope(|s| for part in STOCK.chunks(5) { s.spawn(move || for m in part { let l = stock::level(m.code.as_ref()); if let Some(c) = &m.code { sound(c, generate(c)) } let r = bot::ride(&l, 4); assert!(r.finished && r.time > 20.0, "{}: {r:?}", m.name); assert!(m.path[0] == [0.0, 0.0] && m.path[m.path.len() - 1][1].abs() < 1e-9) }); });
 }
+/// Each official map is the only one of its kind, and no two look alike.
+#[test]
+fn every_stock_map_is_its_own_place() {
+    let set = |f: &dyn Fn(&stock::Stock) -> String| STOCK.iter().map(f).collect::<std::collections::HashSet<_>>().len(); assert_eq!(set(&|m| m.plan.name().into()), 20); assert_eq!(set(&|m| format!("{:?}", stock::level(m.code.as_ref()).look)), 20); assert!(STOCK.iter().all(|m| m.plan != Plan::Trail));
+    // every trap has one home; only the last map mixes them, and the three with slopes share bumpers and beams
+    let mut homes: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for m in STOCK.iter().filter(|m| m.plan != Plan::Gauntlet) { let l = stock::level(m.code.as_ref()); let slopes = matches!(m.plan, Plan::Climb | Plan::Rush | Plan::Pinball); let moves = |f: fn(&Motion) -> bool| l.surfaces.iter().any(|s| f(&s.motion));
+        for (trap, here) in [("guns", !l.rollers.is_empty() && m.plan == Plan::Climb || !l.cannons.is_empty()), ("beams", !l.sweepers.is_empty() && !slopes), ("fans", !l.fans.is_empty()), ("logs", !l.pendulums.is_empty()), ("discs", !l.turntables.is_empty()), ("mousetraps", !l.traps.is_empty()), ("paws", l.presses.iter().any(|p| p.side != 0.0)), ("presses", l.presses.iter().any(|p| p.side == 0.0)), ("gates", !l.gates.is_empty()), ("barrels", l.posts.iter().any(|p| p.barrel)),
+            ("ferries", moves(|m| matches!(m, Motion::Slide { .. }))), ("lifts", moves(|m| matches!(m, Motion::Lift { .. }))), ("belts", moves(|m| matches!(m, Motion::Belt { .. })) && m.plan != Plan::Press), ("crumbling", moves(|m| matches!(m, Motion::Crumble { .. }))), ("pads", moves(|m| matches!(m, Motion::Bounce { .. }))), ("ice", moves(|m| matches!(m, Motion::Slip { .. }))), ("flips", moves(|m| matches!(m, Motion::Flip { .. })))] { if here { homes.entry(trap).or_default().push(&m.name) } } }
+    assert_eq!(homes.len(), 17); for (trap, maps) in &homes { assert_eq!(maps.len(), 1, "{trap} are on {maps:?}") }
+}
+#[test]
+fn legacy_maps_are_told_apart() { let v = |c: &str| stock::version(Some(&c.parse().unwrap())); assert_eq!((stock::version(None), v("HARD-STILTON"), v("EASY-STILTON"), v("EASY-CHEDDAR")), (stock::LEGACY_VERSION, stock::LEGACY_VERSION, VERSION, VERSION)) }
 /// Together the stock maps show off everything there is.
 #[test]
 fn stock_maps_cover_every_obstacle_and_mood() {
     let maps: Vec<_> = STOCK.iter().map(|m| stock::level(m.code.as_ref())).collect(); let has = |id: &str| maps.iter().any(|l| l.surfaces.iter().any(|s| s.id == id));
-    for id in ["slider", "cracked", "sweep", "pad", "belt", "yard", "windy", "spiral", "step", "crest", "girder", "plank", "ramp", "bend", "range", "slick", "flip", "push"] { assert!(has(id), "no stock map has a {id}") } assert!(maps.iter().any(|l| !l.turntables.is_empty()));
+    for id in ["slider", "cracked", "sweep", "pad", "belt", "yard", "windy", "spiral", "step", "crest", "girder", "plank", "ramp", "bend", "range", "slick", "flip", "push", "traps", "paws", "press", "gates", "lift"] { assert!(has(id), "no stock map has a {id}") } assert!(maps.iter().any(|l| !l.turntables.is_empty()));
     for m in [Mood::Day, Mood::Dawn, Mood::Sunset, Mood::Overcast, Mood::Night] { assert!(STOCK.iter().any(|s| s.mood == m), "no stock map at {m:?}") }
 }
 /// What the server sends is exactly what was generated.

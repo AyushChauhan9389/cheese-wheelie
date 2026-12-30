@@ -1,5 +1,5 @@
 //! Best time and settings, kept in the user's application data folder.
-use cheese_render::Tier; use serde::{Deserialize, Serialize}; use cheese_core::generate::{MapCode, VERSION}; use std::{collections::BTreeMap, path::PathBuf};
+use cheese_render::Tier; use serde::{Deserialize, Serialize}; use cheese_core::{generate::MapCode, stock::version}; use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] #[serde(default)] pub struct Save { /// on the original course
     pub best: Option<f64>, /// on random maps, by code and generator version
     bests: BTreeMap<String, f64>, /// the account that the times on this computer belong to: the first one that logged in
@@ -7,7 +7,7 @@ use cheese_render::Tier; use serde::{Deserialize, Serialize}; use cheese_core::g
 impl Default for Save { fn default() -> Self { Save { best: None, bests: BTreeMap::new(), owner: None, muted: false, quality: "high".into(), settings: Default::default() } } }
 const LEVELS: [(&str, Tier); 3] = [("high", Tier::High), ("medium", Tier::Medium), ("low", Tier::Low)];
 pub fn path() -> Option<PathBuf> { let dir = ["APPDATA", "XDG_CONFIG_HOME"].iter().find_map(|k| std::env::var_os(k).map(PathBuf::from)).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?; Some(dir.join("Cheese Wheelie").join("save.json")) }
-fn key(c: &MapCode) -> String { format!("{c}/{VERSION}") }
+fn key(c: &MapCode) -> String { format!("{c}/{}", version(Some(c))) }
 impl Save {
     pub fn load() -> Self { path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
     /// Playing on matters more than saving, so problems are only reported.
@@ -26,6 +26,7 @@ impl Save {
 #[cfg(test)] mod tests { use super::*;
     #[test] fn times_belong_to_the_first_account() { let mut s = Save::default(); assert!(s.belongs_to("Anna") && !s.belongs_to("Ben") && s.belongs_to("Anna")); let old: Save = serde_json::from_str(r#"{"best":46.8}"#).unwrap(); assert_eq!(old.owner, None) }
     #[test] fn quality_cycles_and_odd_files_fall_back() { let mut s = Save::default(); for q in ["medium", "low", "high"] { s.next_quality(); assert_eq!(s.quality, q) } let s: Save = serde_json::from_str(r#"{"quality":"ultra","extra":1}"#).unwrap(); assert_eq!(s.tier(), Tier::High); assert_eq!(s.best, None) }
+    #[test] fn legacy_maps_keep_their_times() { let s: Save = serde_json::from_str(r#"{"bests":{"HARD-STILTON/5":34.5,"EASY-CHEDDAR/5":20.0}}"#).unwrap(); let best = |c: &str| s.best(Some(&c.parse().unwrap())); assert_eq!((best("HARD-STILTON"), best("EASY-CHEDDAR")), (Some(34.5), None)) }
     #[test] fn each_map_has_its_own_best() {
         let old: Save = serde_json::from_str(r#"{"best":46.8,"muted":true,"quality":"low"}"#).unwrap(); let mut s = old; let (a, b): (MapCode, MapCode) = ("HARD-CHEESE".parse().unwrap(), "EASY-CHEESE".parse().unwrap());
         s.set_best(Some(&a), 50.0); let s: Save = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap(); assert_eq!((s.best(None), s.best(Some(&a)), s.best(Some(&b))), (Some(46.8), Some(50.0), None));
