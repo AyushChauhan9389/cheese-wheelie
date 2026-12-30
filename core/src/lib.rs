@@ -6,6 +6,7 @@ pub mod fur;
 pub mod gadgets;
 pub mod generate;
 pub mod geo;
+pub mod legs;
 pub mod level;
 pub mod model;
 pub mod physics;

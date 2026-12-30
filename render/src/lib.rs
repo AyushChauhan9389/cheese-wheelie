@@ -46,8 +46,7 @@ struct SkinVertex { pos: [f32; 3], nor: [f32; 3], uv: [f32; 2], len_ao: [f32; 2]
 #[derive(Clone, Copy)]
 enum Node { World, Fixed(Mat4), Wheel, Mouse, Disc(usize), Gantry(usize), Swing(usize), Log(usize), /// a deck that slides or falls
     Moving(usize), /// the running top of a conveyor
-    Belt(usize), Sweeper(usize), Fan(usize), Blades(usize), Balloon(usize), Carriage(usize), Gun(usize), Blob(usize), Puddle(usize), /// a side pusher's belt
-    Pusher(usize), /// a big gun above a slope, and one of the balls it has sent rolling
+    Belt(usize), Sweeper(usize), Fan(usize), Blades(usize), Balloon(usize), Carriage(usize), Gun(usize), Blob(usize), Puddle(usize), Stone(usize), /// a big gun above a slope, and one of the balls it has sent rolling
     Big(usize), Ball(usize, usize), /// the ground below a big gun's muzzle, turning with the gun, and the ball waiting in the barrel
     Turret(usize), Load(usize), /// the bar of a mousetrap, the falling part of a press or paw, half a fence, a lift
     Bar(usize), Slam(usize), Fence(usize, bool), Lift(usize) }
@@ -65,8 +64,7 @@ impl Course {
         add(gadgets::barrel(), level.posts.iter().filter(|p| p.barrel).map(|p| Node::Fixed(heading(p.pos[0], p.pos[1] - p.h / 2.0, p.pos[2], p.pos[0] * 7.0))).collect());
         for (i, s) in level.surfaces.iter().enumerate() { if let (Motion::Belt { speed }, Kind::Box { length, .. }) = (s.motion, s.kind) { add(gadgets::belt(s.width - 0.36, length, speed > 0.0), vec![Node::Belt(i)]) } }
         for (i, s) in level.surfaces.iter().enumerate() { let Kind::Box { length, heading: h, top } = s.kind else { continue }; let near = heading(s.x - h.sin() * length / 2.0, top, s.z + h.cos() * length / 2.0, h); match s.motion {
-            Motion::Drift { accel } => add(gadgets::belt(length - 0.1, s.width - 0.36, accel > 0.0), vec![Node::Pusher(i)]),
-            Motion::Slip { cheese, .. } => add(gadgets::slab(s.width, length, cheese), vec![Node::Fixed(near)]),
+            Motion::Slip { cheese, .. } => add(gadgets::slab(s.width, length, cheese, None), vec![Node::Fixed(near)]),
             Motion::Flip { .. } => { let m = near.as_dmat4(); add(gadgets::block(s.width, length, s.thick).into_iter().map(|(k, mut g)| { for p in &mut g.pos { *p = m.transform_point3(*p) } for n in &mut g.nor { *n = m.transform_vector3(*n) } (k, g) }).collect(), vec![Node::Moving(i)]) }
             _ => {}
         } }
@@ -79,6 +77,8 @@ impl Course {
         for (i, p) in level.puddles.iter().enumerate() { add(gadgets::puddle(p.r), vec![Node::Puddle(i)]) }
         for (i, q) in level.sweepers.iter().enumerate() { add(gadgets::sweeper(q.length), vec![Node::Sweeper(i)]) }
         let [body, blades] = gadgets::fan(); add(body, (0..level.fans.len()).map(Node::Fan).collect()); add(blades, (0..level.fans.len()).map(Node::Blades).collect());
+        for s in &level.surfaces { if let (Motion::Slip { cheese, .. }, Kind::Arc { radius, h0, turn, top, .. }) = (s.motion, s.kind) { let q = turn.signum(); add(gadgets::slab(s.width, turn.abs() * radius, cheese, Some((q, radius))), vec![Node::Fixed(heading(s.x - h0.cos() * q * radius, top, s.z - h0.sin() * q * radius, h0))]) } }
+        add(gadgets::stone(), (0..level.stones.len()).map(Node::Stone).collect());
         let [board, bar] = gadgets::mousetrap(); add(board, level.traps.iter().map(|q| Node::Fixed(heading(q.x, q.top, q.z, q.heading))).collect()); add(bar, (0..level.traps.len()).map(Node::Bar).collect());
         for (i, q) in level.presses.iter().enumerate() { if q.side != 0.0 { add(gadgets::paw(q.along, q.across), vec![Node::Slam(i)]); continue } let [weight, frame] = gadgets::press(q.along, q.across, paint); add(weight, vec![Node::Slam(i)]); add(frame, vec![Node::Fixed(heading(q.x, q.top, q.z, q.heading))]) }
         for (i, q) in level.gates.iter().enumerate() { add(gadgets::fence(q.wide + q.amp - q.open + 0.1, paint), vec![Node::Fence(i, false), Node::Fence(i, true)]) }
@@ -99,7 +99,6 @@ impl Node {
         Node::Moving(i) if let Some(age) = l.surfaces[i].flip_age(f.time as f64) => { let s = &l.surfaces[i]; let (Kind::Box { top, .. }, Motion::Flip { period, .. }) = (s.kind, s.motion) else { return Mat4::IDENTITY }; let mid = Vec3::new(s.x as f32, (top - s.thick / 2.0) as f32, s.z as f32);
             let k = (age / FLIP_TURN).min(1.0); let k = k * k * (3.0 - 2.0 * k); let warn = ((age - (period - FLIP_WARN)) / FLIP_WARN).max(0.0); let a = if k < 1.0 { k * std::f64::consts::PI } else { (f.time as f64 * 55.0).sin() * 0.045 * warn };
             Mat4::from_translation(mid) * Mat4::from_axis_angle(Vec3::new(s.heading().sin() as f32, 0.0, -s.heading().cos() as f32), a as f32) * Mat4::from_translation(-mid) }
-        Node::Pusher(i) => { let s = &l.surfaces[i]; let Kind::Box { heading: h, top, .. } = s.kind else { return Mat4::IDENTITY }; let w = s.width / 2.0 - 0.18; heading(s.x - h.cos() * w, top, s.z - h.sin() * w, h + std::f64::consts::FRAC_PI_2) }
         Node::Carriage(i) => { let q = &l.cannons[i]; heading(q.x, q.top, q.z, q.heading) }
         Node::Gun(i) => Node::Carriage(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.34 * (-(l.cannons[i].age(f.time as f64)) * 5.0).exp() as f32)),
         Node::Turret(i) => { let q = &l.rollers[i]; let [a, side, _] = q.muzzle; let a = a - PIVOT; let (s, c) = q.heading.sin_cos(); heading(q.x + s * a + c * side, q.top, q.z - c * a + s * side, q.heading + q.aim(f.time as f64)) * Mat4::from_translation(Vec3::Z * -PIVOT as f32) }
@@ -112,6 +111,7 @@ impl Node {
             let t = f.touched.get(i).copied().unwrap_or(-1.0); if t < 0.0 { return Mat4::IDENTITY } let hold = hold as f32; let shake = (t / hold).min(1.0) * 0.022; let fall = (t - hold).max(0.0); let mid = Vec3::new(s.x as f32, 0.0, s.z as f32); let tilt = fall * if i % 2 == 0 { 0.7 } else { -0.55 };
             Mat4::from_translation(mid + Vec3::new((t * 71.0).sin() * shake, (t * 53.0).sin() * shake - 7.5 * fall * fall, (t * 61.0).sin() * shake)) * Mat4::from_rotation_z(tilt) * Mat4::from_rotation_x(tilt * 0.6) * Mat4::from_translation(-mid) }
         Node::Belt(i) => { let s = &l.surfaces[i]; let Kind::Box { length, heading: h, top } = s.kind else { return Mat4::IDENTITY }; heading(s.x - h.sin() * length / 2.0, top, s.z + h.cos() * length / 2.0, h) }
+        Node::Stone(i) => { let q = &l.stones[i]; let [x, z] = q.at(f.time as f64); heading(x, q.top, z, q.heading + (f.time as f64 * 0.5 + q.phase).sin() * 1.2) }
         Node::Bar(i) => { let q = &l.traps[i]; let t = f.sprung.get(i).copied().unwrap_or(-1.0) as f64; let half = std::f64::consts::PI; let a = if !(0.0..TRAP_SHUT).contains(&t) { 0.02 } else if t < TRAP_WAIT { 0.04 + (t * 80.0).sin() * 0.03 } else { ((t - TRAP_WAIT) / 0.07).min(1.0) * ((TRAP_SHUT - t) / 0.5).min(1.0) * (half - 0.04) + 0.02 }; heading(q.x, q.top + gadgets::TRAP_HINGE, q.z, q.heading) * Mat4::from_rotation_x(-a as f32) }
         Node::Slam(i) => { let q = &l.presses[i]; heading(q.x, q.top + q.gap(f.time as f64), q.z, q.heading + if q.side < 0.0 { std::f64::consts::PI } else { 0.0 }) }
         Node::Fence(i, right) => { let q = &l.gates[i]; let side = q.slit(f.time as f64) + if right { q.open } else { -q.open }; heading(q.x + q.heading.cos() * side, q.top, q.z + q.heading.sin() * side, q.heading + if right { std::f64::consts::PI } else { 0.0 }) }
@@ -123,7 +123,7 @@ impl Node {
         Node::Log(i) => Node::Swing(i).matrix(l, f) * Mat4::from_translation(Vec3::new(0.0, -pend(i).length as f32, 0.0)),
     } }
     /// One number for the shader: how far a conveyor has run.
-    fn extra(self, l: &Level, f: &Frame) -> f32 { match self { Node::Belt(i) => if let Motion::Belt { speed } = l.surfaces[i].motion { (speed * f.time as f64).rem_euclid(1.5) as f32 } else { 0.0 }, Node::Pusher(i) => l.surfaces[i].drift(f.touched.get(i).map_or(0.0, |t| *t as f64)).1.rem_euclid(1.5) as f32, _ => 0.0 } }
+    fn extra(self, l: &Level, f: &Frame) -> f32 { match self { Node::Belt(i) => if let Motion::Belt { speed } = l.surfaces[i].motion { (speed * f.time as f64).rem_euclid(1.5) as f32 } else { 0.0 }, _ => 0.0 } }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)] enum Blend { Opaque, Alpha, Add }
 /// `reach`: how far shader animation may carry vertices beyond the mesh's own bounds.

@@ -1,9 +1,9 @@
 //! Everything that comes from the server or the bucket: game files, maps, accounts. What was downloaded once is kept.
-use cheese_core::{generate::{MapCode, VERSION, generate}, level::{CLASSIC, Level}, stock::{self, LEGACY_VERSION, STOCK, Stock, from_above}}; use cheese_ui::{Icon, Look}; use serde::{Deserialize, Serialize, de::DeserializeOwned}; use sha2::{Digest, Sha256}; use std::{path::{Path, PathBuf}, sync::{Arc, LazyLock, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, time::Duration};
+use cheese_core::{generate::{MapCode, VERSION, generate}, level::Level, stock::{STOCK, Stock, from_above}}; use cheese_ui::{Icon, Look}; use serde::{Deserialize, Serialize, de::DeserializeOwned}; use sha2::{Digest, Sha256}; use std::{path::{Path, PathBuf}, sync::{Arc, LazyLock, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, time::Duration};
 
-/// Built into the game; the variable of the same name overrides it for testing.
+/// Built into the game; the variable of the same name overrides it for testing. The self-playing test uses only the variable.
 fn server() -> Result<String, String> {
-    let s = std::env::var("CHEESE_SERVER").ok().or(option_env!("CHEESE_SERVER").map(Into::into)).filter(|s: &String| !s.is_empty()).ok_or("This copy of the game has no server address")?;
+    let s = std::env::var("CHEESE_SERVER").ok().or(option_env!("CHEESE_SERVER").filter(|_| !crate::testing()).map(Into::into)).filter(|s: &String| !s.is_empty()).ok_or("This copy of the game has no server address")?;
     if s.starts_with("https://") || s.starts_with("http://127.0.0.1:") { Ok(s.trim_end_matches('/').into()) } else { Err("The server address is not secure".into()) }
 }
 const NO_SERVER: &str = "Can't reach the server";
@@ -47,12 +47,10 @@ pub fn hex(b: &[u8]) -> String { Sha256::digest(b).iter().map(|b| format!("{b:02
 
 static OFFICIAL: OnceLock<(Vec<Stock>, Vec<Arc<Level>>)> = OnceLock::new();
 pub fn ready() -> bool { OFFICIAL.get().is_some() }
-/// How many official maps are not legacy; they come first.
-pub const NEW: usize = 20;
-/// The official maps, then the legacy ones: 20, or only Classic when the others could not be fetched yet. Only after `prepare`.
+/// The 20 official maps. Only after `prepare`.
 pub fn stock() -> &'static [Stock] { &OFFICIAL.get().expect("the maps are ready").0 }
 fn read_official(b: &[u8]) -> Option<(Vec<Stock>, Vec<Arc<Level>>)> {
-    #[derive(Deserialize)] struct One { name: String, code: String, layout: Level } let all: Vec<One> = serde_json::from_slice(b).ok()?; if all.len() != NEW || !all.iter().all(|m| m.layout.usable()) { return None }
+    #[derive(Deserialize)] struct One { name: String, code: String, layout: Level } let all: Vec<One> = serde_json::from_slice(b).ok()?; if all.len() != 20 || !all.iter().all(|m| m.layout.usable()) { return None }
     Some(all.into_iter().map(|m| { let code = m.code.parse::<MapCode>().ok(); (Stock { name: m.name, difficulty: code.as_ref().map(|c| c.difficulty).unwrap_or_default(), mood: m.layout.look.mood, plan: m.layout.plan, path: from_above(&m.layout), code }, Arc::new(m.layout)) }).unzip())
 }
 /// The official maps of one version: kept from before, or else from the server.
@@ -60,22 +58,19 @@ fn official_of(version: u32, tell: &dyn Fn()) -> Option<(Vec<Stock>, Vec<Arc<Lev
     let p = cache().ok()?.join(format!("maps/official-{version}.json")); if let Some(m) = std::fs::read(&p).ok().and_then(|b| read_official(&b)) { return Some(m) }
     tell(); let b = ask("GET", &format!("/v1/official?version={version}"), "", None).ok()?; let m = read_official(&b)?; let _ = keep(&p, &b); Some(m)
 }
-/// The one legacy map that comes with the game.
-fn only_classic() -> (Vec<Stock>, Vec<Arc<Level>>) { (vec![Stock { name: "Classic".into(), difficulty: Default::default(), code: None, mood: CLASSIC.look.mood, plan: CLASSIC.plan, path: from_above(&CLASSIC) }], vec![CLASSIC.clone()]) }
 /// Made on this computer, exactly as the server would: for a first start without the internet.
 fn own_official() -> (Vec<Stock>, Vec<Arc<Level>>) { STOCK.iter().map(|m| (Stock { name: m.name.clone(), difficulty: m.difficulty, code: m.code.clone(), mood: m.mood, plan: m.plan, path: m.path.clone() }, cheese_core::stock::level(m.code.as_ref()))).unzip() }
 /// Gets whatever this computer does not have yet, trying until it works. Tells how far it is and what it is doing.
 pub fn prepare(tell: &(dyn Fn(f64, &str) + Sync)) {
     let get = || -> Result<(), String> {
-        if OFFICIAL.get().is_none() { let tell = || tell(0.02, "Fetching the maps"); let (mut m, mut l) = official_of(VERSION, &tell).unwrap_or_else(own_official); let (m5, l5) = official_of(LEGACY_VERSION, &tell).unwrap_or_else(only_classic); m.extend(m5); l.extend(l5.into_iter().map(|l| match Arc::try_unwrap(l) { Ok(l) => Arc::new(Level { old_belts: true, ..l }), Err(shared) => shared })); // Classic, which is shared, has no belts
-            let _ = OFFICIAL.set((m, l)); }
+        if OFFICIAL.get().is_none() { let tell = || tell(0.02, "Fetching the maps"); let _ = OFFICIAL.set(official_of(VERSION, &tell).unwrap_or_else(own_official)); }
         let _ = ASSETS.set(get_assets(&|k| tell(0.02 + 0.08 * k, &format!("Downloading the game's files, {:.0}%", k * 100.0)))?); Ok(())
     };
     while let Err(e) = get() { eprintln!("{e}"); tell(0.02, &format!("{e}. Trying again...")); std::thread::sleep(Duration::from_secs(4)) }
 }
-/// The layout of a map; None is the original course. Layouts never change, so one that was downloaded stays good.
+/// The layout of a map. Layouts never change, so one that was downloaded stays good.
 pub fn level(code: Option<&MapCode>) -> Result<Arc<Level>, &'static str> {
-    if let Some(i) = stock().iter().position(|m| m.code.as_ref() == code) { return Ok(OFFICIAL.get().expect("the maps are ready").1[i].clone()) } let code = code.expect("Classic is official"); if stock::legacy(Some(code)) { return Err("Legacy maps need the internet once. Start the game again when you are online.") }
+    if let Some(i) = stock().iter().position(|m| m.code.as_ref() == code) { return Ok(OFFICIAL.get().expect("the maps are ready").1[i].clone()) } let code = code.ok_or("That map is gone")?;
     let p = cache().map_err(|_| NO_SERVER)?.join(format!("maps/{VERSION}-{code}.json")); if let Some(l) = std::fs::read(&p).ok().and_then(|b| Level::read(&b)) { return Ok(Arc::new(l)) }
     let b = match ask("GET", &format!("/v1/layout?code={code}&version={VERSION}"), "", None) { Ok(b) => b, Err(_) => return Ok(Arc::new(generate(code))) }; let l = Level::read(&b).ok_or("That map is damaged")?; let _ = keep(&p, &b); Ok(Arc::new(l))
 }
@@ -85,8 +80,8 @@ pub fn level(code: Option<&MapCode>) -> Result<Arc<Level>, &'static str> {
 #[derive(Deserialize, Clone, Debug, PartialEq)] pub struct Mine { pub code: String, pub ms: u32, pub rank: u32, pub of: u32 }
 #[derive(Deserialize, Clone)] struct Entry { name: String, ms: u32 }
 #[derive(Deserialize, Clone, Default)] struct Leaders { top: Vec<Entry>, players: u32, you: Option<Mine> }
-/// How the server calls a map; None is the original course.
-pub fn code_of(map: Option<&MapCode>) -> String { map.map_or("CLASSIC".into(), MapCode::to_string) }
+/// How the server calls a map.
+pub fn code_of(map: Option<&MapCode>) -> String { map.map_or(String::new(), MapCode::to_string) }
 pub fn official(map: Option<&MapCode>) -> bool { stock().iter().any(|m| m.code.as_ref() == map) }
 pub fn millis(secs: f64) -> u32 { (secs * 1000.0).round().clamp(0.0, 4e9) as u32 }
 #[derive(Deserialize, Clone)] struct Shared { id: i64, name: String, code: String, author: String }
@@ -113,8 +108,8 @@ impl Online {
     /// Sends times on official maps, in the background. An empty list only asks for the player's own.
     pub fn send(&mut self, times: Vec<(String, u32)>) {
         if self.account.is_none() { return } self.queue.extend(times); if self.sending.is_some() { return } let mut best = std::collections::BTreeMap::new(); for (c, ms) in self.queue.drain(..) { let b = best.entry(c).or_insert(ms); *b = ms.min(*b) }
-        let (tx, rx) = mpsc::channel(); self.sending = Some(rx); let token = self.token(); let times: Vec<_> = best.into_iter().map(|(code, ms)| (stock::version(code.parse().ok().as_ref()), serde_json::json!({ "code": code, "ms": ms }))).collect();
-        std::thread::spawn(move || { let all = [VERSION, LEGACY_VERSION].into_iter().map(|v| { let times: Vec<_> = times.iter().filter(|t| t.0 == v).map(|t| &t.1).collect(); ask("POST", "/v1/times", &token, Some(serde_json::json!({ "version": v, "times": times }))).and_then(json::<Vec<Mine>>).map_err(|e| e.0) }).collect::<Result<Vec<_>, _>>(); let _ = tx.send(all.map(|a| a.concat())); });
+        let (tx, rx) = mpsc::channel(); self.sending = Some(rx); let token = self.token(); let times: Vec<_> = best.into_iter().map(|(code, ms)| serde_json::json!({ "code": code, "ms": ms })).collect();
+        std::thread::spawn(move || { let _ = tx.send(ask("POST", "/v1/times", &token, Some(serde_json::json!({ "version": VERSION, "times": times }))).and_then(json).map_err(|e| e.0)); });
     }
     /// The player's best times, whenever the server has sent them.
     pub fn received(&mut self) -> Option<Vec<Mine>> {
@@ -127,7 +122,7 @@ impl Online {
     /// The next or previous map.
     pub fn turn(&mut self, by: isize) { if self.board == Board::Times { self.open_times((self.map as isize + by).rem_euclid(stock().len() as isize) as usize) } }
     pub fn open(&mut self, b: Board, ridden: Option<&MapCode>) { self.board = b; if let Some(c) = ridden { self.text[4] = c.to_string() } self.show(0) }
-    fn show(&mut self, tab: usize) { self.tab = tab; self.focus = 0; self.note.clear(); self.sure = None; self.text[1].clear(); self.text[2].clear(); if let Some(a) = &mut self.account { a.recovery_code = None } if self.board == Board::Maps { self.maps.clear(); self.list(None) } if self.board == Board::Times { self.focus = 99; self.leaders = Leaders::default(); let (path, token) = ({ let c = stock()[self.map].code.as_ref(); format!("/v1/times?code={}&version={}&limit={PAGE}", code_of(c), stock::version(c)) }, self.token()); self.start(move || Ok(Done::Leaders(json(ask("GET", &path, &token, None)?)?))) } }
+    fn show(&mut self, tab: usize) { self.tab = tab; self.focus = 0; self.note.clear(); self.sure = None; self.text[1].clear(); self.text[2].clear(); if let Some(a) = &mut self.account { a.recovery_code = None } if self.board == Board::Maps { self.maps.clear(); self.list(None) } if self.board == Board::Times { self.focus = 99; self.leaders = Leaders::default(); let (path, token) = (format!("/v1/times?code={}&version={VERSION}&limit={PAGE}", code_of(stock()[self.map].code.as_ref())), self.token()); self.start(move || Ok(Done::Leaders(json(ask("GET", &path, &token, None)?)?))) } }
     pub fn leave(&mut self) { self.board = Board::Account; self.show(0) }
     pub fn title(&self) -> &'static str { match self.board { Board::Account if self.account.is_some() => "Profile", Board::Account => "Account", Board::Maps => "Online maps", Board::Times => "Leaderboard" } }
     pub fn tabs(&self) -> &'static [&'static str] { match self.board { Board::Account if self.account.is_some() => &[], Board::Account => &["Log in", "Sign up", "Forgot"], Board::Maps => &["New", "Mine", "Share"], Board::Times => &["Previous", "", "Next"] } }
@@ -192,12 +187,12 @@ fn maps(list: &str, token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u1
 fn mine(token: &str, before: Option<i64>) -> Result<Vec<Shared>, (u16, String)> { maps("mine", token, before) }
 
 #[cfg(test)] mod tests { use super::*;
-    #[test] fn official_maps_without_the_server() { let (m, l) = own_official(); assert_eq!((m.len(), l.len()), (NEW, NEW)); assert!(m.iter().all(|m| !stock::legacy(m.code.as_ref())) && l.iter().all(|l| l.usable())) }
+    #[test] fn official_maps_without_the_server() { let (m, l) = own_official(); assert_eq!((m.len(), l.len()), (20, 20)); assert!(m.iter().all(|m| m.code.is_some()) && l.iter().all(|l| l.usable())) }
     #[test] fn every_file_of_the_game_is_on_the_list() { let files: Vec<File> = serde_json::from_str(include_str!("../assets.json")).unwrap(); assert!(files.len() > 20); for f in &files { let b = std::fs::read(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).join(&f.path)).unwrap(); assert_eq!((hex(&b), b.len() as u64), (f.sha256.clone(), f.size), "{}: run tools/assets.py", f.path) } }
     #[test] fn a_place_far_down_still_shows() {
-        let (mut m, mut l) = own_official(); let old = only_classic(); m.extend(old.0); l.extend(old.1); let _ = OFFICIAL.set((m, l)); let e = |i: u32| Entry { name: format!("P{i}"), ms: 30000 + i }; let me = Mine { code: "CLASSIC".into(), ms: 51234, rank: 42, of: 60 }; let mut o = Online { board: Board::Times, account: Some(Account { token: "t".into(), username: "Me".into(), recovery_code: None }), leaders: Leaders { top: (1..=7).map(e).collect(), players: 60, you: Some(me.clone()) }, ..Default::default() };
-        let r = o.rows(); assert_eq!((r.len(), r[5].label.as_str(), r[6].label.as_str(), r[6].value.as_str()), (7, "6.  P6", "42.  Me", "0:51.234")); assert_eq!(o.hint(), "You are number 42 of 60."); o.leaders.you = Some(Mine { rank: 3, ..me.clone() }); assert_eq!(o.rows()[6].label, "7.  P7"); assert!(official(None) && !official("HARD-K7QF2M".parse().ok().as_ref())); assert_eq!(millis(31.20833), 31208);
-        o.mine = vec![me]; assert_eq!(o.place(None).unwrap().rank, 42); o.leave(); assert!(o.rows().iter().any(|r| r.value == "#42 on Classic"));
+        let _ = OFFICIAL.set(own_official()); let e = |i: u32| Entry { name: format!("P{i}"), ms: 30000 + i }; let me = Mine { code: "EASY-CHEDDAR".into(), ms: 51234, rank: 42, of: 60 }; let mut o = Online { board: Board::Times, account: Some(Account { token: "t".into(), username: "Me".into(), recovery_code: None }), leaders: Leaders { top: (1..=7).map(e).collect(), players: 60, you: Some(me.clone()) }, ..Default::default() };
+        let r = o.rows(); assert_eq!((r.len(), r[5].label.as_str(), r[6].label.as_str(), r[6].value.as_str()), (7, "6.  P6", "42.  Me", "0:51.234")); assert_eq!(o.hint(), "You are number 42 of 60."); o.leaders.you = Some(Mine { rank: 3, ..me.clone() }); assert_eq!(o.rows()[6].label, "7.  P7"); assert!(official("EASY-CHEDDAR".parse().ok().as_ref()) && !official("HARD-K7QF2M".parse().ok().as_ref())); assert_eq!(millis(31.20833), 31208);
+        o.mine = vec![me]; assert_eq!(o.place("EASY-CHEDDAR".parse().ok().as_ref()).unwrap().rank, 42); o.leave(); assert!(o.rows().iter().any(|r| r.value == "#42 on Cheddar"));
     }
     #[test] fn typing_moves_between_lines_and_hides_the_password() { let mut o = Online::default(); for c in "An na<_1".chars() { o.type_key(c) } o.step(1); for c in "se cret&".chars() { o.type_key(c) } let r = o.rows(); assert_eq!((r[0].value.as_str(), r[1].value.as_str()), ("Anna_1", "********_")); assert_eq!(o.text[1], "se cret&"); o.leave(); assert!(o.text[1].is_empty()) }
 }

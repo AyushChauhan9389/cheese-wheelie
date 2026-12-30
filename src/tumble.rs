@@ -1,5 +1,5 @@
 //! Wipe-outs: the wheel and the mouse become free rigid bodies and tumble over the real deck shapes. Ported from js/tumble.js.
-use cheese_core::{level::*, physics::{Ride, sign}}; use glam::{DAffine3, DQuat, DVec3}; use rapier3d::prelude::*;
+use cheese_core::{level::*, physics::{Crash, Ride, sign}}; use glam::{DAffine3, DQuat, DVec3}; use rapier3d::prelude::*;
 const MH: f64 = 0.42; // the mouse's centre above its feet
 fn v(p: DVec3) -> Vector { Vector::new(p.x as f32, p.y as f32, p.z as f32) }
 fn pose(p: DVec3, q: DQuat) -> Pose { let q = q.as_quat(); Pose::from_parts(v(p), Rotation::from_xyzw(q.x, q.y, q.z, q.w)) }
@@ -7,7 +7,7 @@ fn world(b: &RigidBody) -> DAffine3 { let (t, q) = (b.translation(), b.rotation(
 pub struct Tumble { bodies: RigidBodySet, colliders: ColliderSet, pipeline: PhysicsPipeline, params: IntegrationParameters, islands: IslandManager, broad: BroadPhaseBvh, narrow: NarrowPhase, joints: ImpulseJointSet, multi: MultibodyJointSet, soft: SoftBodySet, ccd: CCDSolver, live: Option<(RigidBodyHandle, RigidBodyHandle)>, acc: f64, /// sliding and falling decks: surface, collider, resting place
     moving: Vec<(usize, ColliderHandle, Vector)>, /// turning beams, by sweeper
     beams: Vec<ColliderHandle>, /// weights and paws, then both halves of each fence
-    slams: Vec<ColliderHandle>, fences: Vec<[ColliderHandle; 2]> }
+    slams: Vec<ColliderHandle>, fences: Vec<[ColliderHandle; 2]>, stones: Vec<ColliderHandle> }
 pub struct Moved { pub wheel: DAffine3, /// origin between the feet
     pub mouse: DAffine3, pub centre: DVec3, /// hardest knock the wheel took this frame
     pub hit: f64 }
@@ -29,7 +29,8 @@ impl Tumble {
         let beams = level.sweepers.iter().map(|q| add(cuboid(q.length / 2.0, SWEEP_R, SWEEP_R), DVec3::new(q.x, q.top + SWEEP_H, q.z), DQuat::IDENTITY, 0.5, 0.3)).collect();
         let slams = level.presses.iter().map(|q| add(cuboid(q.across, 0.5, q.along), DVec3::new(q.x, q.top + PRESS_UP + 0.5, q.z), DQuat::from_rotation_y(-q.heading), 0.6, 0.1)).collect();
         let fences = level.gates.iter().map(|q| [0; 2].map(|_| add(cuboid(q.wide / 2.0, FENCE_H / 2.0, FENCE_THICK), DVec3::new(q.x, q.top - 60.0, q.z), DQuat::from_rotation_y(-q.heading), 0.6, 0.3))).collect();
-        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving, beams, slams, fences }
+        let stones = level.stones.iter().map(|q| add(ColliderBuilder::cylinder(STONE_H as f32 / 2.0, STONE_R as f32), DVec3::new(q.x, q.top + STONE_H / 2.0, q.z), DQuat::IDENTITY, 0.4, 0.4)).collect();
+        Tumble { bodies: RigidBodySet::new(), colliders, pipeline: PhysicsPipeline::new(), params: IntegrationParameters { dt: 1.0 / 120.0, ..Default::default() }, islands: IslandManager::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), joints: ImpulseJointSet::new(), multi: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), live: None, acc: 0.0, moving, beams, slams, fences, stones }
     }
     pub fn start(&mut self, r: &Ride, wheel: DAffine3, mouse: DAffine3) {
         self.stop(); self.acc = 0.0; let f = DVec3::new(r.heading.sin(), 0.0, -r.heading.cos()); let rt = DVec3::new(-f.z, 0.0, f.x); let lean = [r.lean, r.lean_rate, 1.0].into_iter().find(|v| *v != 0.0).unwrap_or(1.0); let side = sign(lean);
@@ -37,14 +38,16 @@ impl Tumble {
         let (_, wq, wp) = wheel.to_scale_rotation_translation(); let (_, mq, mp) = mouse.to_scale_rotation_translation();
         let w = self.bodies.insert(RigidBodyBuilder::dynamic().pose(pose(wp, wq)).linvel(v(DVec3::new(r.wx, r.vy, r.wz))).angvel(v(rt * (-r.v / WHEEL_R) + f * r.lean_rate)).ccd_enabled(true).angular_damping(0.25));
         self.colliders.insert_with_parent(ColliderBuilder::round_cylinder(WHEEL_HW as f32 - 0.03, WHEEL_R as f32 - 0.03, 0.03).position(pose(DVec3::ZERO, DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2))).density(2.2).friction(0.75).restitution(0.22).collision_groups(group(2)), w, &mut self.bodies);
-        let kick = 1.1 + (r.v.abs() * 0.3).min(2.0); let vel = DVec3::new(r.wx * 0.9, r.vy.max(-2.0) + 2.4, r.wz * 0.9) + rt * (side * kick); let spin = f * (side * 3.0) + DVec3::new(-rt.x * 2.5, side * -1.5, -rt.z * 2.5);
-        let m = self.bodies.insert(RigidBodyBuilder::dynamic().pose(pose(mp + mq * DVec3::Y * MH, mq)).linvel(v(vel)).angvel(v(spin)).angular_damping(1.6).linear_damping(0.15).ccd_enabled(true));
+        let off = r.crash == Some(Crash::Fall); // flails down slowly enough to be seen
+        let kick = 1.1 + (r.v.abs() * 0.3).min(2.0); let vel = DVec3::new(r.wx * 0.9, r.vy + 2.4, r.wz * 0.9) + rt * (side * kick); let spin = f * (side * 3.0) + DVec3::new(-rt.x * 2.5, side * -1.5, -rt.z * 2.5);
+        let m = self.bodies.insert(RigidBodyBuilder::dynamic().pose(pose(mp + mq * DVec3::Y * MH, mq)).linvel(v(vel)).angvel(v(spin)).angular_damping(1.6).linear_damping(if off { 4.0 } else { 0.15 }).gravity_scale(if off { 0.3 } else { 1.0 }).ccd_enabled(true));
         self.colliders.insert_with_parent(ColliderBuilder::capsule_y(0.2, 0.2).density(0.8).friction(0.9).restitution(0.12).collision_groups(group(4)), m, &mut self.bodies); self.live = Some((w, m));
     }
     pub fn step(&mut self, dt: f64, r: &Ride) -> Option<Moved> {
         let (w, m) = self.live?;
         for &(i, c, p) in &self.moving { let s = &r.level.surfaces[i]; let [x, z] = s.offset(r.t); let gone = matches!(s.motion, Motion::Crumble { hold } if r.t > r.touched[i] + hold) || s.flip_age(r.t).is_some_and(|a| a < FLIP_TURN); self.colliders[c].set_translation(p + Vector::new(x as f32, if gone { -60.0 } else { s.rise(r.t) as f32 }, z as f32)) }
         for (q, c) in r.level.presses.iter().zip(&self.slams) { self.colliders[*c].set_translation(v(DVec3::new(q.x, q.top + q.gap(r.t) + 0.5, q.z))) }
+        for (q, c) in r.level.stones.iter().zip(&self.stones) { let [x, z] = q.at(r.t); self.colliders[*c].set_translation(v(DVec3::new(x, q.top + STONE_H / 2.0, z))) }
         for (q, c) in r.level.gates.iter().zip(&self.fences) { for (c, e) in c.iter().zip([-1.0, 1.0]) { let side = q.slit(r.t) + e * (q.open + q.wide / 2.0); self.colliders[*c].set_translation(v(DVec3::new(q.x + q.heading.cos() * side, q.top + FENCE_H / 2.0, q.z + q.heading.sin() * side))) } }
         for (q, c) in r.level.sweepers.iter().zip(&self.beams) { let (s, co) = q.angle(r.t).sin_cos(); let l = q.length / 2.0; self.colliders[*c].set_position(pose(DVec3::new(q.x + co * l, q.top + SWEEP_H, q.z + s * l), DQuat::from_rotation_y(-q.angle(r.t)))) }
         self.acc = (self.acc + dt).min(0.1); let mut hit = 0f64;

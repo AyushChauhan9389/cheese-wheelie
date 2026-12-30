@@ -12,15 +12,17 @@ CONTROLS (change them in Settings)
 W / S ........ roll / brake
 A / D ........ lean left / right
 Space ........ hop
+Shift ........ boost, filled by close calls and clean landings
 R ............ back to the last checkpoint
 P or Esc ..... pause
 M ............ sound on or off
 F11 .......... fullscreen
-The arrow keys and a gamepad work too.
+The arrow keys and a gamepad work too. On a gamepad, X or the right shoulder button
+boosts.
 
 LEADERBOARDS
 Log in with the button at the top left of the title screen. Your best times on the
-20 official maps, also older ones, then count. The trophy on a map opens its leaderboard.
+20 official maps then count. The trophy on a map opens its leaderboard.
 
 SHARING A MAP
 Make an account with the button at the top left of the title screen. Then ride

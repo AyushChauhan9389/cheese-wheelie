@@ -4,7 +4,7 @@ use crate::{geo::Rng, level::*, physics::*};
 use std::sync::Arc;
 
 const DT: f64 = 1.0 / 120.0; const AHEAD: usize = 330; const REPLAN: usize = 24;
-const SPEEDS: [f64; 6] = [0.5, 1.4, 2.3, 3.1, 3.9, 4.8];
+const SPEEDS: [f64; 7] = [0.5, 1.4, 2.3, 3.1, 3.9, 4.8, FAST]; /* only with a boost: */ const FAST: f64 = 6.4;
 
 #[derive(Debug)]
 pub struct Report { pub time: f64, /// distance along the course where it ended, and how long the course is
@@ -13,18 +13,19 @@ pub struct Report { pub time: f64, /// distance along the course where it ended,
 
 /// Decides what to press at every physics step.
 #[derive(Clone)]
-pub struct Pilot { near: usize, speed: f64, steps: usize, /// hop at the next chance, over a sweeping beam
+pub struct Pilot { /// uses its boost at full speed wherever looking ahead says that it survives it
+    pub boost: bool, near: usize, speed: f64, steps: usize, /// hop at the next chance, over a sweeping beam
     hop: bool, /// how far to the right of the route to ride, to dodge rolling cheese
     side: f64 }
 impl Pilot {
-    pub fn new(ride: &Ride) -> Self { Pilot { near: nearest(&ride.level, ride.x, ride.z), speed: 3.0, steps: 0, hop: false, side: 0.0 } }
+    pub fn new(ride: &Ride) -> Self { Pilot { boost: false, near: nearest(&ride.level, ride.x, ride.z), speed: 3.0, steps: 0, hop: false, side: 0.0 } }
     pub fn input(&mut self, r: &Ride) -> Input {
         // near a sweeping beam the moment to hop matters, so think more often there
-        let beam = r.level.sweepers.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < q.length + 3.0);
+        let beam = r.level.sweepers.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < q.length + 3.0) || r.level.stones.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < 5.0);
         if self.steps % if beam { REPLAN / 3 } else { REPLAN } == 0 {
-            let hops: &[bool] = if beam { &[false, true] } else { &[false] };
-            let close = |x: f64, z: f64| (x - r.x).hypot(z - r.z) < 6.0; let sides: &[f64] = if r.level.gates.iter().any(|q| close(q.x, q.z)) || r.level.presses.iter().any(|q| q.side != 0.0 && close(q.x, q.z)) || r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[0.0, -0.9, 0.9] } else { &[0.0] };
-            (_, self.speed, self.hop, self.side) = sides.iter().flat_map(|&q| hops.iter().flat_map(move |&h| SPEEDS.map(|s| (s, h, q)))).map(|(s, h, q)| (self.outlook(r, s, h, q), s, h, q)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("there are speeds");
+            let hops: &[bool] = if beam { &[true, false] } else { &[false] };
+            let close = |x: f64, z: f64| (x - r.x).hypot(z - r.z) < 6.0; let sides: &[f64] = if r.level.gates.iter().any(|q| close(q.x, q.z)) || r.level.stones.iter().any(|q| close(q.x, q.z)) || r.level.presses.iter().any(|q| q.side != 0.0 && close(q.x, q.z)) || r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[-0.9, 0.9, 0.0] } else { &[0.0] }; // of equals the last one wins, which is to keep calm
+            (_, self.speed, self.hop, self.side) = sides.iter().flat_map(|&q| hops.iter().flat_map(move |&h| SPEEDS.map(|s| (s, h, q)))).filter(|q| q.0 < FAST || self.boost && (r.boosting || r.boost > 0.3)).map(|(s, h, q)| (self.outlook(r, s, h, q), s, h, q)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("there are speeds");
         }
         self.steps += 1; self.follow(r)
     }
@@ -38,8 +39,10 @@ impl Pilot {
         let v = r.v.max(0.4); let lean = (3.2 * e * (v * v + 4.41) / (17.25 * v)).atan().clamp(-0.5, 0.5);
         let steer = (9.0 * (lean - r.lean) - 1.3 * r.lean_rate).clamp(-1.0, 1.0);
         let edge = route[self.near..].windows(2).take(4).find(|w| w[1].at - w[0].at > 0.6).map(|w| w[0]);
-        let jump = r.grounded && (std::mem::take(&mut self.hop) || edge.is_some_and(|s| { let [x, z] = spot(&s, r.t); (x - r.x) * r.heading.sin() - (z - r.z) * r.heading.cos() < 0.12 + r.v * 0.03 }));
-        Input { lean: steer, throttle: ((self.speed - r.v) * 3.0).clamp(-1.0, 1.0), jump }
+        // a mousetrap right ahead is hopped so that it is under the middle of the hop
+        let trap = r.v > 2.3 && r.level.traps.iter().any(|q| { let (dx, dz) = (q.x - r.x, q.z - r.z); if dx.abs().max(dz.abs()) > 4.0 { return false } let (s, c) = r.heading.sin_cos(); let far = dx * s - dz * c; (dx * c + dz * s).abs() < TRAP_ACROSS + 0.2 && far > 0.0 && far < 0.37 * r.v });
+        let jump = r.grounded && (std::mem::take(&mut self.hop) || trap || edge.is_some_and(|s| { let [x, z] = spot(&s, r.t); (x - r.x) * r.heading.sin() - (z - r.z) * r.heading.cos() < 0.12 + r.v * 0.03 }));
+        Input { lean: steer, throttle: ((self.speed - r.v) * 3.0).clamp(-1.0, 1.0), jump, boost: self.boost && self.speed == FAST && r.lean.abs() < 0.12 && e.abs() < 0.12 && (r.boosting || r.boost > 0.3) }
     }
     /// How good it is to hold this speed: surviving first, then distance.
     fn outlook(&self, r: &Ride, speed: f64, hop: bool, side: f64) -> f64 {
@@ -51,15 +54,15 @@ impl Pilot {
 fn nearest(l: &Level, x: f64, z: f64) -> usize { let d = |i: &usize| (l.route[*i].x - x).hypot(l.route[*i].z - z); (0..l.route.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0) }
 /// How well the bot's hands follow its decisions: seconds late, how much they shake, and which shakes.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Hands { pub late: f64, pub shake: f64, pub seed: u32 }
+pub struct Hands { pub late: f64, pub shake: f64, pub seed: u32, pub boost: bool }
 impl Hands { /// About as good as a practised player: on the original course it falls once or twice and takes 37 to 39 seconds (see examples/hands.rs). Its falls say how hard a course is.
-    pub fn human(seed: u32) -> Self { Hands { late: 0.12, shake: 0.30, seed } } }
+    pub fn human(seed: u32) -> Self { Hands { late: 0.12, shake: 0.30, seed, boost: false } } }
 /// Rides from the start, going back to the last checkpoint after a fall or when stuck, as a player would. Gives up after `falls`.
 pub fn ride(level: &Arc<Level>, falls: usize) -> Report { ride_with(level, falls, Hands::default()) }
 pub fn ride_with(level: &Arc<Level>, falls: usize, hands: Hands) -> Report {
     let late = (hands.late / DT).round() as usize; let mut queue = std::collections::VecDeque::from(vec![Input::default(); late]); let mut rng = Rng::new(hands.seed); let mut wobble = 0.0;
     let start: Vec<usize> = level.checkpoints.iter().map(|p| nearest(level, p.x, p.z)).collect();
-    let mut r = Ride::new(level.clone()); let mut p = Pilot::new(&r); let (mut fell, mut i) = (0, 0); let mut moved = (0, p.near); let mut trouble = vec![];
+    let mut r = Ride::new(level.clone()); let mut p = Pilot::new(&r); p.boost = hands.boost; let (mut fell, mut i) = (0, 0); let mut moved = (0, p.near); let mut trouble = vec![];
     loop {
         queue.push_back(p.input(&r)); let mut input = queue.pop_front().unwrap_or_default();
         if hands.shake > 0.0 { if i % 18 == 0 { wobble = (rng.next() * 2.0 - 1.0) * hands.shake } input.lean = (input.lean + wobble).clamp(-1.0, 1.0) }
@@ -68,7 +71,7 @@ pub fn ride_with(level: &Arc<Level>, falls: usize, hands: Hands) -> Report {
         if r.crash.is_some() || i - moved.0 > 120 * 12 {
             let s = level.route[p.near]; let near = |x: f64, z: f64| (x - s.x).hypot(z - s.z); let id = level.surfaces.iter().map(|d| (near(d.x, d.z), d.id)).chain(level.turntables.iter().map(|d| (near(d.x, d.z), d.id))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or("", |d| d.1); trouble.push((id, r.crash));
             fell += 1; if fell > falls { break }
-            let cp = start.iter().rposition(|&s| s <= p.near).unwrap_or(0); r.reset(level.checkpoints[cp]); p = Pilot::new(&r); moved = (i, p.near); queue.iter_mut().for_each(|q| *q = Input::default());
+            let cp = start.iter().rposition(|&s| s <= p.near).unwrap_or(0); r.reset(level.checkpoints[cp]); p = Pilot::new(&r); p.boost = hands.boost; moved = (i, p.near); queue.iter_mut().for_each(|q| *q = Input::default());
         }
     }
     Report { time: r.t, at: level.route[p.near].at, length: level.route[level.route.len() - 1].at, falls: fell, finished: r.done, trouble }

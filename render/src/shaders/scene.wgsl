@@ -34,7 +34,7 @@ fn breathe(p: vec3f) -> f32 { return g.life.x * sstep(0.30, 0.05, p.z) * sstep(-
 fn skinned(i: SkinIn, cut: f32) -> array<vec3f, 2> { let m = blend(i.joints, i.weights); let n = mat3(m) * i.nor; let u = normalize(n); return array(((m * vec4f(i.pos, 1.0)).xyz + u * breathe(i.pos) - u * i.len_ao.x * cut), n); } // hide lies below the coat
 @vertex fn vs_skin(i: SkinIn) -> V { let s = skinned(i, 0.17); var v = project(s[0], s[1], i.id); v.uv = i.uv; v.aux = i.len_ao; return v; }
 @vertex fn vs_skin_shadow(i: SkinIn) -> @builtin(position) vec4f { return shadowed(skinned(i, 0.17)[0], i.id); }
-@vertex fn vs_eye(i: SkinIn) -> V { let m = blend(i.joints, i.weights); var v = project((m * vec4f(i.pos, 1.0)).xyz, mat3(m) * i.nor, i.id); v.aux = i.len_ao; return v; }
+@vertex fn vs_eye(i: SkinIn) -> V { let m = blend(i.joints, i.weights); var v = project((m * vec4f(i.pos + i.nor * max(-g.life.y, 0.0) * 0.006, 1.0)).xyz, mat3(m) * i.nor, i.id); v.aux = i.len_ao; return v; } // a blink below 0 is a wide eye
 
 struct FurV { @builtin(position) clip: vec4f, @location(0) view: vec3f, @location(1) world: vec3f, @location(2) lit_at: vec3f, @location(3) col: vec3f, @location(4) occ: vec3f, @location(5) t: vec3f, @location(6) n: vec3f }
 fn pixel(d: f32) -> f32 { return d * 2.0 / (g.screen.w * g.screen.y); } // size of one pixel at distance d
@@ -107,9 +107,9 @@ fn bump(v: V, n: vec3f) -> vec3f { return normalize(frame(v.view, v.uv, normaliz
     return lit(surface(c * v.tint.rgb * vec3f(1.14, 0.98, 0.80) * mix(0.80, 1.06, grime), rough_aa(clamp(n.b * 0.72 + 0.10 - grime * 0.06, 0.34, 1.0), normalize(v.n)), v.tint.a, bump(v, unpack(n.xy, 1.25))), v);
 }
 @fragment fn fs_paint(v: V) -> @location(0) vec4f { // white paint over wood (aux.y = 0) or steel (1), chipped along the grain
-    let c = textureSample(ta, samp, v.uv).rgb; let n = textureSample(tb, samp, v.uv); let chip = textureSample(tc, samp, v.uv * vec2f(5.2, 3.6)).r; let fine = textureSample(tc, samp, v.uv * vec2f(19.0, 11.0)).r; let l = dot(c, vec3f(0.2126, 0.7152, 0.0722)); let fresh = step(1.5, v.aux.y); let steel = v.aux.y * (1.0 - fresh); // 2: new paint, hardly chipped
+    let c = textureSample(ta, samp, v.uv).rgb; let n = textureSample(tb, samp, v.uv); let chip = textureSample(tc, samp, v.uv * vec2f(5.2, 3.6)).r; let fine = textureSample(tc, samp, v.uv * vec2f(19.0, 11.0)).r; let l = dot(c, vec3f(0.2126, 0.7152, 0.0722)); let fresh = step(1.5, v.aux.y); let steel = v.aux.y * (1.0 - fresh); let granite = step(2.5, v.aux.y); // 2: new paint, hardly chipped; 3: no paint but polished granite
     let k = sstep(0.30, 0.46, chip * 0.62 + fine * 0.30 + l * 0.9 - 0.02 + steel * 0.10 + fresh * 0.5); let base = mix(c * vec3f(0.62, 0.46, 0.33), vec3f(0.62, 0.63, 0.64), steel);
-    var s = surface(mix(base, v.tint.rgb * mix(0.86, 1.02, fine) * (l * 0.55 + 0.86), k), rough_aa(mix(mix(0.75, 0.3, steel), 0.52, k), normalize(v.n)), v.tint.a, bump(v, unpack(n.xy, mix(1.0, 0.25, steel)))); s.metal = steel * (1.0 - k); return lit(s, v);
+    var s = surface(mix(base, v.tint.rgb * mix(mix(0.86, 1.02, fine) * (l * 0.55 + 0.86), mix(0.45, 1.35, fine * 0.65 + chip * 0.35), granite), max(k, granite)), rough_aa(mix(mix(mix(0.75, 0.3, steel), 0.52, k), 0.13, granite), normalize(v.n)), v.tint.a, bump(v, unpack(n.xy, mix(1.0, 0.25, steel) * (1.0 - granite)))); s.metal = steel * (1.0 - k); return lit(s, v);
 }
 @fragment fn fs_deck_steel(v: V) -> @location(0) vec4f { // brushed or chequer plate
     let b = textureSample(ta, samp, v.uv); let q = textureSample(tb, samp, v.uv); let s = mix(b, q, v.aux.y); let smudge = textureSample(tc, samp, v.uv * 0.37 + 0.21).r; let scuff = textureSample(tc, samp, v.uv * vec2f(0.9, 7.0) + 0.4).r; let wob = textureSample(tc, samp, v.uv * 0.23).r - textureSample(tc, samp, v.uv * 0.23 + 0.012).r; // sheet metal is never quite flat

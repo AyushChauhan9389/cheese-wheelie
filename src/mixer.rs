@@ -114,6 +114,7 @@ impl Audio {
             Cue::Crack => { let (b, r) = (self.pick(|s| &s.creak), self.vary(0.1)); self.shot(b, 0.30, 1.35 * r, 0.0, 0.0, 0.1, 0.0); self.shot(self.s.crash[0], 0.16, 1.5 * r, 0.0, 0.02, 0.06, 0.0) }
             Cue::Squelch(g) => { let r = self.vary(0.08); self.shot(self.s.land[0], 0.85 * g, 0.55 * r, 0.0, 0.0, 0.03, 700.0); self.shot(self.s.hop[0], 0.45 * g, 0.6 * r, 0.0, 0.05, 0.0, 900.0) }
             Cue::Shot(g) => { let r = self.vary(0.05); self.shot(self.s.crash[0], 1.1 * g, 0.5 * r, 0.0, 0.0, 0.35, 1100.0); self.shot(self.s.land[1], 0.35 * g, 0.7 * r, 0.0, 0.0, 0.2, 0.0) }
+            Cue::Boost => { let r = self.vary(0.04); self.shot(self.s.fall, 0.30, 1.9 * r, 0.0, 0.0, 0.2, 0.0); self.call(0.12, 0.05, 1.2, 0.06, 0.1) } Cue::Thrill => { let r = self.vary(0.03); self.shot(self.s.checkpoint, 0.12, 1.5 * r, 0.0, 0.0, 0.15, 0.0) }
             Cue::Snap(g) => { let r = self.vary(0.05); self.shot(self.s.crash[1], 0.8 * g, 1.7 * r, 0.0, 0.0, 0.10, 0.0); self.shot(self.s.hop[1], 0.7 * g, 1.9 * r, 0.0, 0.01, 0.05, 0.0) }
             Cue::Slam(m, g) => { let r = self.vary(0.05); self.shot(self.s.land[i(m)], 1.2 * g, 0.5 * r, 0.0, 0.0, 0.25, 1400.0); if m == Mat::Metal { self.shot(self.s.crash[1], 0.35 * g, 0.6 * r, 0.0, 0.0, 0.2, 0.0) } }
             Cue::Creak(g) => { let (b, r) = (self.pick(|s| &s.creak), self.vary(0.1)); self.shot(b, 0.5 * g, 1.6 * r, 0.0, 0.0, 0.15, 0.0) }

@@ -167,7 +167,7 @@ pub fn build(level: &Level) -> Decks {
             let n = round(ln / 1.55).max(2.0) as usize; let l = il / n as f64; let c = d.look.floor; d.g[Skin::Paint as usize].aux = [0.0, 2.0]; for k in 0..n { let b = if k % 2 == 0 { 1.0 } else { 0.86 } + d.r.next() * 0.03; let uo = [d.r.next(), d.r.next()]; let g = d.put(Skin::Paint, 0.0, 0.0, iz - k as f64 * l, 0.0, 0.0); g.tint = times(c, b); g.plate(iw, l + 0.002, 0.10, Plate { chamfer: 0.004, bottom: true, nx: 4, nz: Some(2), us: 0.05, uo, ..Default::default() }) } d.g[Skin::Paint as usize].aux = [0.0; 2];
         } else if s.style == Style::Block { // all of it turns over; see gadgets
         } else if s.style == Style::Slick {
-            let g = d.put(Skin::Steel, 0.0, -0.17, -0.05, 0.0, 0.0); g.tint = DARK; g.plate(iw, ln - 0.1, 0.06, Plate { bottom: true, us: 0.3, ..Default::default() });
+            if !arc { let g = d.put(Skin::Steel, 0.0, -0.17, -0.05, 0.0, 0.0); g.tint = DARK; g.plate(iw, ln - 0.1, 0.06, Plate { bottom: true, us: 0.3, ..Default::default() }) } // its flat sides would cut across a curve
         } else if s.style == Style::Belt { // the frame: a dark bed and a roller at each end
             let g = d.put(Skin::Steel, 0.0, -0.14, -0.05, 0.0, 0.0); g.tint = times(DARK, 0.6); g.plate(iw, ln - 0.1, 0.05, Plate { bottom: true, us: 0.3, ..Default::default() });
             for z in [-0.14, -ln + 0.14] { let g = d.put(Skin::Steel, 0.0, 0.0, 0.0, 0.0, 0.0); g.tint = STEEL; g.tube(&[-iw / 2.0, iw / 2.0].map(|x| DVec3::new(x, -0.12, z)), 0.10, Tube { sides: 16, u_len: 1.0, closed: false, up: None }) }

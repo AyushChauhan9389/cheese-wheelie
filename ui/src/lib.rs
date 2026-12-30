@@ -42,12 +42,12 @@ impl View {
     /// Part of a menu row: `from` and `to` run from 0 to 1 across it.
     fn cell(self, rows: f64, i: f64, w: f64, from: f64, to: f64) -> Rect { let (top, head, row, gap) = self.menu(rows); let g = gap + 6.0; let x = from * (w + g); self.whole(Rect { x: self.left() + x, y: top + head + i * (row + gap), w: to * (w + g) - g - x, h: row }) }
     pub fn menu_item(self, i: usize) -> Rect { let w = (self.menu(5.0).2 * 5.9).clamp(330.0, 480.0); self.cell(5.0, i as f64, w, 0.0, 1.0) }
-    /// The stock maps: 20 cards in rows of five, then the Random map, Back, Online and Legacy buttons beside the heading.
+    /// The stock maps: 20 cards in rows of five, then the Random map, Back and Online buttons beside the heading.
     pub fn stock(self, i: usize) -> Rect {
         let f = self.vw(4.4, 40.0, 70.0); let head = (f * 1.1).max(56.0) + self.vh(2.6, 8.0, 26.0); let gap = self.vh(2.4, 9.0, 22.0); let left = self.left().min(self.w * 0.05); let w = (self.w - left * 2.0 - gap * 4.0) / 5.0;
         let h = ((self.h - head - gap * 3.0 - self.vh(9.0, 30.0, 110.0)) / 4.0).min(w * 0.72); let top = (self.h - head - h * 4.0 - gap * 3.0) / 2.0;
         let end = left + w * 5.0 + gap * 4.0; let bh = self.vh(8.6, 48.0, 72.0); let (random, back, online) = if self.w < 1100.0 { (bh * 3.1, bh * 2.4, bh * 2.8) } else { (bh * 4.3, bh * 2.7, bh * 3.1) }; let side = gap + 6.0;
-        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - side * 2.0, y: top, w: online, h: bh }, 23 => Rect { x: end - back - random - online * 2.0 - side * 3.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
+        self.whole(match i { 20 => Rect { x: end - back - gap - 6.0 - random, y: top, w: random, h: bh }, 21 => Rect { x: end - back, y: top, w: back, h: bh }, 22 => Rect { x: end - back - random - online - side * 2.0, y: top, w: online, h: bh }, _ => Rect { x: left + (i % 5) as f64 * (w + gap), y: top + head + (i / 5) as f64 * (h + gap), w, h } })
     }
     /// The small ranking button in the corner of a stock map, wider when it shows a place.
     pub fn rank(self, i: usize, place: Option<u32>) -> Rect { let r = self.stock(i); let h = (r.h * 0.22).max(24.0); let w = h * if place.is_some() { 2.25 } else { 1.3 }; Rect { x: r.x + r.w - w - r.h * 0.06, y: r.y + r.h * 0.045, w, h } }
@@ -111,13 +111,14 @@ impl Ui {
     }
     fn all(v: View) -> Rect { Rect { x: 0.0, y: 0.0, w: v.w, h: v.h } }
     /// Everything on the title screen except its button.
-    /// `keys`: what is printed on the keys for lean left and right, roll, brake and hop.
-    pub fn title(&self, v: View, map: &str, best: Option<f64>, keys: &[String; 5]) -> Sprite {
+    /// `keys`: what is printed on the keys for lean left and right, roll, brake, hop and boost.
+    pub fn title(&self, v: View, map: &str, best: Option<f64>, keys: &[String; 6]) -> Sprite {
         let mut o = format!(r#"<rect width="{}" height="{}" fill="url(#wash)"/>{}"#, v.w, v.h, self.sign(v)); let (b, m, big) = (v.play(), v.maps(false), v.big()); let t = Font::Text(500);
         let f = if big { 23.0 } else { 19.0 }; let lines: Vec<String> = [Some(map.to_string()), best.map(|s| format!("Best {}", time(s)))].into_iter().flatten().collect(); let lh = 1.3 * f; let top = b.y + (b.h - lh * lines.len() as f64) / 2.0;
         for (i, s) in lines.iter().enumerate() { o += &self.text(t, f, m.x + m.w + 22.0, self.base(t, f, top + i as f64 * lh, lh), CLOUD, "", s, &[(0.0, 1.0, 2.0, SHADE, 0.8), (0.0, 0.0, 10.0, SHADE, 0.6)]) }
         let (f, key, gap) = if big { (20.0, 37.0, 26.0) } else { (16.0, 30.0, 20.0) }; let y = b.y + b.h + gap; let mut x = b.x; let sh = [(0.0, 1.0, 2.0, SHADE, 0.8), (0.0, 0.0, 10.0, SHADE, 0.7)];
-        for (keys, label) in [(&keys[..2], "lean"), (&keys[2..3], "roll"), (&keys[3..4], "brake"), (&keys[4..5], "hop")] {
+        for (keys, label) in [(&keys[..2], "lean"), (&keys[2..3], "roll"), (&keys[3..4], "brake"), (&keys[4..5], "hop"), (&keys[5..6], "boost")] {
+            if keys[0].is_empty() { continue } // no key does this
             for (i, k) in keys.iter().enumerate() { if i > 0 { x += 1.0 } let tw = self.width(t, f, k); let w = (tw + 14.0).max(key); let _ = write!(o, r##"<rect x="{0}" y="{1}" width="{2}" height="{3}" rx="8" fill="{NAVY}"/><rect x="{4}" y="{5}" width="{6}" height="{key}" rx="6" fill="#a9bdd3"/><rect x="{4}" y="{5}" width="{6}" height="{7}" rx="6" fill="{CLOUD}"/>"##, n(x - 2.0), n(y - 2.0), n(w + 4.0), n(key + 4.0), n(x), n(y), n(w), n(key - 4.0)); o += &self.text(t, f, x + (w - tw) / 2.0, self.base(t, f, y, key - 4.0), NAVY, "", k, &[]); x += w + 7.0 }
             o += &self.text(t, f, x, self.base(t, f, y, key), CLOUD, "", label, &sh); x += self.width(t, f, label) + 16.0;
         } self.draw(v, Self::all(v), &o)
@@ -202,8 +203,8 @@ impl Ui {
         let (look, icon, label) = match i { 0..=2 => (if i == chosen { Look::Cheese } else { Look::Blue }, Icon::None, ["Easy", "Normal", "Hard"][i]), 4 => (Look::Blue, Icon::Dice, "Roll"), 5 => (Look::Cheese, Icon::Play, "Ride this map"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.pick(i), look, icon, label, "", t, false)
     }
     /// Dimmed background of the stock maps.
-    pub fn stock(&self, v: View, legacy: bool) -> Sprite { let c = v.stock(0); let b = v.stock(20); self.draw(v, Self::all(v), &(format!(r#"<rect width="{}" height="{}" fill="{WASH}" fill-opacity=".45"/>"#, v.w, v.h) + &self.heading(v, c.x, b.y, if legacy { "Legacy" } else { "Maps" }, ""))) }
-    pub fn stock_button(&self, v: View, i: usize, legacy: bool, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, if v.w < 1100.0 { "Random" } else { "Random map" }), 22 => (Look::Blue, Icon::Person, "Online"), 23 => (Look::Blue, Icon::Map, if legacy { "New" } else { "Legacy" }), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
+    pub fn stock(&self, v: View) -> Sprite { let c = v.stock(0); let b = v.stock(20); self.draw(v, Self::all(v), &(format!(r#"<rect width="{}" height="{}" fill="{WASH}" fill-opacity=".45"/>"#, v.w, v.h) + &self.heading(v, c.x, b.y, "Maps", ""))) }
+    pub fn stock_button(&self, v: View, i: usize, t: Touch) -> Sprite { let (look, icon, label) = match i { 20 => (Look::Cheese, Icon::Dice, if v.w < 1100.0 { "Random" } else { "Random map" }), 22 => (Look::Blue, Icon::Person, "Online"), _ => (Look::Red, Icon::Back, "Back") }; self.block(v, v.stock(i), look, icon, label, "", t, false) }
     /// One stock map. `path` runs from the start to the finish, seen from above; `level` is the difficulty, 0 to 2; `mood` the time of day, 0 to 4.
     #[allow(clippy::too_many_arguments)]
     pub fn card(&self, v: View, i: usize, name: &str, level: usize, mood: usize, kind: &str, path: &[[f64; 2]], best: Option<f64>, place: Option<u32>, t: Touch, focus: bool) -> Sprite {
@@ -260,7 +261,7 @@ impl Ui {
     // ---------------------------------------------------------------- riding
     /// One passing line across the screen after a wipe-out.
     pub fn line(&self, v: View, s: &str) -> Sprite {
-        let f = v.vw(2.7, 27.0, 44.0); let y = 14.0 + (v.h * 0.13).max(76.0); let mut sh: Vec<Shadow> = [0.02, 0.04, 0.06, 0.08, -0.02].map(|k| (k * f, k * f, 0.0, NAVY, 1.0)).to_vec(); sh.push((0.0, 0.1 * f, 0.5 * f, SHADE, 0.5));
+        let f = v.vw(2.7, 27.0, 44.0); let d = self.board(v).at; let y = (14.0 + v.h * 0.13).max(d.y + d.h + 14.0); /* below the boost meter */ let mut sh: Vec<Shadow> = [0.02, 0.04, 0.06, 0.08, -0.02].map(|k| (k * f, k * f, 0.0, NAVY, 1.0)).to_vec(); sh.push((0.0, 0.1 * f, 0.5 * f, SHADE, 0.5));
         let w = self.width(Font::Sign, f, s) + 3.0 * f; self.draw(v, Rect { x: ((v.w - w) / 2.0).floor(), y: y - f, w, h: 3.2 * f }, &self.text(Font::Sign, f, v.w / 2.0, self.base(Font::Sign, f, y, 1.15 * f), CLOUD, r#"text-anchor="middle""#, s, &sh))
     }
     pub fn board(&self, v: View) -> Board { Board::new(v) }
@@ -310,6 +311,12 @@ impl Board {
         let mut glyph = |s: &str, size: f64, weight: u16, fill: &str, a: f64| { o += &format!(r#"<g transform="translate({}) rotate({})">{}</g>"#, self.p(self.r, a), n(-a * 180.0 / PI), ui.text(Font::Text(weight), size, 0.0, 0.35 * size, fill, r#"text-anchor="middle""#, s, &[])) };
         let mut row = |s: &str, centre: f64, extra: f64| { let w = |c: char| f * if c == ':' || c == '.' { 0.27 } else { 0.545 }; let mut x = -(s.chars().map(w).sum::<f64>() + extra) / 2.0; for c in s.chars() { if c != ' ' { glyph(&c.to_string(), f, 600, fill, centre + (x + w(c) / 2.0) / self.r) } x += w(c) } centre + x / self.r }; // fixed-width cells, so figures never shuffle
         row(&time(seconds), -side, 0.0); let end = row(&format!("{speed:2}"), side, uw + 4.0); glyph("cm/s", u, 500, if gold { GOLD } else { "#b9cbe0" }, end + (4.0 + uw / 2.0) / self.r); self.paint(ui, &o)
+    }
+    /// The boost under the dial: how full it is, 0 to 1, whether there is enough to begin, and whether it is in use.
+    pub fn boost(&self, ui: &Ui, k: f64, ready: bool, on: bool) -> Sprite {
+        let thick = if self.big { 9.0 } else if self.small { 6.0 } else { 7.5 }; let r = self.r + self.band / 2.0 + thick * 0.5 + 5.0; let a = self.half * 0.62; let k = k.clamp(0.0, 1.0); let fill = if on { "#ff7a3d" } else if ready { GOLD } else { "#7f93ab" }; let glow = if on { format!(r##"<path d="{}" stroke="#ffb52e" stroke-opacity=".7" stroke-width="{}" {}/>"##, self.arc(r, -a, -a + 2.0 * a * k.max(0.01)), thick * 1.6, soft(9.0)) } else { String::new() };
+        let bar = if k > 0.01 { format!(r#"<path d="{0}" stroke="{fill}" stroke-width="{1}"/><path d="{2}" stroke="white" stroke-opacity=".35" stroke-width="{3}"/>"#, self.arc(r, -a, -a + 2.0 * a * k), thick - 2.0, self.arc(r - thick * 0.18, -a, -a + 2.0 * a * k), thick * 0.2) } else { String::new() };
+        self.paint(ui, &format!(r##"<g fill="none" stroke-linecap="round"><path d="{0}" stroke="{NAVY}" stroke-width="{1}" stroke-opacity=".92"/><path d="{0}" stroke="#33506f" stroke-width="{2}"/>{glow}{bar}</g>"##, self.arc(r, -a, a), thick + 4.0, thick - 2.0))
     }
     /// The needle; `k` is the lean, 1 = the limit.
     pub fn hand(&self, ui: &Ui, k: f64) -> Sprite {

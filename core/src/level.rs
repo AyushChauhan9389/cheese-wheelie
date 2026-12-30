@@ -43,12 +43,9 @@ pub enum Motion { #[default] Still, /// back and forth along `dir`
     Crumble { hold: f64 }, /// throws the wheel up at this speed
     Bounce { up: f64 }, /// little grip: the wheel keeps sliding the way it was going; `cheese` only changes the look
     Slip { grip: f64, cheese: bool }, /// turns right over every `period` seconds
-    Flip { period: f64, phase: f64 }, /// pushes to the right (or left, if negative), harder the longer the wheel stays
-    Drift { accel: f64 } }
+    Flip { period: f64, phase: f64 } }
 /// How long a flipping block takes to turn, during which nothing can stand on it, and how long it shakes before.
 pub const FLIP_TURN: f64 = 0.6; pub const FLIP_WARN: f64 = 0.9;
-/// Fastest a side pusher moves.
-pub const DRIFT_MAX: f64 = 1.9;
 /// Rope railings and lantern posts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rail { None, Start, Sides, Finish }
@@ -56,17 +53,21 @@ pub enum Rail { None, Start, Sides, Finish }
 pub struct Surface { #[serde(deserialize_with = "known")] pub id: Name, pub motion: Motion, pub style: Style, pub rail: Rail, pub mat: Mat, pub x: f64, pub z: f64, pub width: f64, pub thick: f64, pub kind: Kind }
 impl Surface {
     pub fn heading(&self) -> f64 { match self.kind { Kind::Box { heading, .. } | Kind::Ramp { heading, .. } => heading, Kind::Arc { h0, .. } => h0 } }
+    /// Its length along the middle.
+    pub fn length(&self) -> f64 { match self.kind { Kind::Box { length, .. } | Kind::Ramp { length, .. } => length, Kind::Arc { radius, turn, .. } => radius * turn.abs() } }
+    /// The point `d` along it and `q` to the right of the middle, with the way it runs there.
+    pub fn on(&self, d: f64, q: f64) -> Spot { let k = d / self.length(); match self.kind {
+        Kind::Arc { radius, h0, turn, top, rise } => { let (h, r) = (h0 + turn * k, turn.signum() * radius - q); Spot { x: self.x - h.cos() * r, y: top + rise * k, z: self.z - h.sin() * r, heading: h } }
+        Kind::Box { heading, .. } | Kind::Ramp { heading, .. } => { let ((s, c), f) = (heading.sin_cos(), d - self.length() / 2.0); let y = match self.kind { Kind::Ramp { y0, y1, .. } => y0 + (y1 - y0) * k, Kind::Box { top, .. } | Kind::Arc { top, .. } => top }; Spot { x: self.x + s * f + c * q, y, z: self.z - c * f + s * q, heading } }
+    } }
     /// How far a sliding deck is from its middle position.
     pub fn offset(&self, t: f64) -> [f64; 2] { if let Motion::Slide { dir, amp, period, phase } = self.motion { let k = amp * (2.0 * PI * t / period + phase).sin(); dir.map(|d| d * k) } else { [0.0; 2] } }
     /// How far a lift is above its middle position.
     pub fn rise(&self, t: f64) -> f64 { if let Motion::Lift { amp, period, phase } = self.motion { amp * (2.0 * PI * t / period + phase).sin() } else { 0.0 } }
     /// Seconds since a flipping block last began to turn.
     pub fn flip_age(&self, t: f64) -> Option<f64> { if let Motion::Flip { period, phase } = self.motion { Some((t + phase).rem_euclid(period)) } else { None } }
-    /// Speed of a side pusher and how far it has run, `on` seconds after the first touch.
-    pub fn drift(&self, on: f64) -> (f64, f64) { let Motion::Drift { accel } = self.motion else { return (0.0, 0.0) }; let on = if on.is_finite() { on.max(0.0) } else { 0.0 }; let full = DRIFT_MAX / accel.abs(); let k = on.min(full); (accel * k, accel * (k * k / 2.0 + full * (on - k))) }
-    /// The speed at which it carries things along, `on` seconds after it was first ridden on.
-    pub fn velocity(&self, t: f64, on: f64) -> [f64; 2] { match self.motion {
-        Motion::Drift { .. } => { let (s, c) = self.heading().sin_cos(); let v = self.drift(on).0; [c * v, s * v] }
+    /// The speed at which it carries things along.
+    pub fn velocity(&self, t: f64) -> [f64; 2] { match self.motion {
         Motion::Slide { dir, amp, period, phase } => { let w = 2.0 * PI / period; let k = amp * w * (w * t + phase).cos(); dir.map(|d| d * k) }
         Motion::Belt { speed } => { let (s, c) = self.heading().sin_cos(); [s * speed, -c * speed] } _ => [0.0; 2],
     } }
@@ -77,11 +78,11 @@ pub struct Sweeper { pub x: f64, pub z: f64, pub top: f64, pub length: f64, pub 
 impl Sweeper { pub fn angle(&self, t: f64) -> f64 { self.phase + self.omega * t } }
 pub const BARREL_R: f64 = 0.36; pub const BARREL_H: f64 = 1.15; // a hop is 1.05 high
 pub const SWEEP_H: f64 = 0.30; pub const SWEEP_R: f64 = 0.08;
-/// A mousetrap lying on a deck. Touching its plate sets it off, and a moment later the bar comes over. Then it stays shut for a while.
+/// A mousetrap lying on a deck. Rolling onto its plate sets it off, and the bar is over before any wheel gets away: steer past it, or hop.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Trap { pub x: f64, pub z: f64, pub top: f64, pub heading: f64 }
 /// Half the length and width of a mousetrap, seconds from the touch to the snap, and until it is set again.
-pub const TRAP_ALONG: f64 = 0.60; pub const TRAP_ACROSS: f64 = 0.50; pub const TRAP_WAIT: f64 = 0.50; pub const TRAP_SHUT: f64 = 2.4;
+pub const TRAP_ALONG: f64 = 0.60; pub const TRAP_ACROSS: f64 = 0.50; pub const TRAP_WAIT: f64 = 0.10; pub const TRAP_SHUT: f64 = 2.4;
 /// Slams down on a deck again and again. `along` and `across` are half sizes. `side`: 0 is a machine with a frame, 1 or -1 a cat's paw reaching in from the right or left.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Press { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub along: f64, pub across: f64, pub period: f64, pub phase: f64, pub side: f64 }
@@ -99,6 +100,11 @@ pub struct Gate { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub wi
 pub const FENCE_H: f64 = 1.4; pub const FENCE_THICK: f64 = 0.13; // too high to hop over
 impl Gate { /// The middle of the opening, to the right of the middle of the deck.
     pub fn slit(&self, t: f64) -> f64 { self.amp * (2.0 * PI * t / self.period + self.phase).sin() } }
+/// A curling stone gliding from side to side over the ice, low enough to hop over.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Stone { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub amp: f64, pub period: f64, pub phase: f64 }
+pub const STONE_R: f64 = 0.36; pub const STONE_H: f64 = 0.34;
+impl Stone { pub fn at(&self, t: f64) -> [f64; 2] { let k = self.amp * (2.0 * PI * t / self.period + self.phase).sin(); [self.x + self.heading.cos() * k, self.z + self.heading.sin() * k] } }
 /// Blows across the course in gusts. `heading` is where the wind goes; the fan stands `back` behind the middle of its zone.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Fan { pub x: f64, pub z: f64, pub top: f64, pub heading: f64, pub half: f64, pub back: f64, pub force: f64, pub period: f64, pub phase: f64 }
@@ -202,11 +208,10 @@ pub struct Spot { pub x: f64, pub y: f64, pub z: f64, pub heading: f64 }
 
 /// Layouts from before some obstacle existed simply have none of it.
 #[derive(Default, Serialize, Deserialize)] #[serde(default)]
-pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub traps: Vec<Trap>, pub presses: Vec<Press>, pub gates: Vec<Gate>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, /// solid things that are drawn as part of something else: ropes (as side walls), fans and gun platforms
+pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub traps: Vec<Trap>, pub presses: Vec<Press>, pub gates: Vec<Gate>, pub stones: Vec<Stone>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, /// solid things that are drawn as part of something else: ropes (as side walls), fans and gun platforms
     pub solids: Vec<Block>, pub rollers: Vec<Roller>, pub cannons: Vec<Cannon>, pub puddles: Vec<Puddle>, pub balloons: Vec<Balloon>, pub look: Look, pub checkpoints: Vec<Spot>, pub finish: Spot, /// Everything upright that the wheel can hit: railing and lantern posts, worked out from the surfaces, then barrels.
     pub posts: Vec<Pole>, /// the original course lets the wheel through railing posts, and its rides depend on it
-    pub solid_posts: bool, /// legacy maps: getting on or off a belt changes the speed by only part of the belt's, which their times depend on
-    #[serde(skip)] pub old_belts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
+    pub solid_posts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
     pub route: Vec<Step> }
 /// `half`: room needed to each side. `at`: distance from the start.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -220,12 +225,12 @@ impl Level { /// Where a point of the route is at some moment.
 type Name = &'static str;
 /// The names of decks only matter to tests and reports, so an unknown one is no problem.
 fn known<'d, D: Deserializer<'d>>(d: D) -> Result<&'static str, D::Error> {
-    const NAMES: [&str; 47] = ["gates", "lift", "paws", "press", "traps", "belt", "bend", "bend1", "bend2", "cracked", "crest", "deck", "deck1", "deck10", "deck11", "deck2", "deck3", "deck4", "deck5", "deck6", "deck7", "deck8", "deck8b", "deck9", "disc", "drumA", "drumB", "finish", "flip", "girder", "landing", "pad", "plank", "plank1", "push", "ramp", "range", "slick", "slider", "slope", "spin", "spiral", "start", "step", "sweep", "windy", "yard"];
+    const NAMES: [&str; 46] = ["gates", "lift", "paws", "press", "traps", "belt", "bend", "bend1", "bend2", "cracked", "crest", "deck", "deck1", "deck10", "deck11", "deck2", "deck3", "deck4", "deck5", "deck6", "deck7", "deck8", "deck8b", "deck9", "disc", "drumA", "drumB", "finish", "flip", "girder", "landing", "pad", "plank", "plank1", "ramp", "range", "slick", "slider", "slope", "spin", "spiral", "start", "step", "sweep", "windy", "yard"];
     let s = String::deserialize(d)?; Ok(NAMES.into_iter().find(|n| *n == s).unwrap_or("deck"))
 }
 impl Level { /// A course as sent by the server. None if it is damaged in a way that would crash the game.
     pub fn read(json: &[u8]) -> Option<Level> { serde_json::from_slice::<Level>(json).ok().filter(Level::usable) }
-    pub fn usable(&self) -> bool { self.surfaces.len() > 1 && self.route.len() > 1 && !self.checkpoints.is_empty() && self.route.iter().all(|s| s.on.is_none_or(|i| i < self.surfaces.len())) && self.rollers.iter().all(|r| !r.lanes.is_empty() && r.period > 0.0 && r.guns > 0) && self.presses.iter().all(|p| p.period > 0.0) && self.gates.iter().all(|g| g.period > 0.0) && self.cannons.iter().all(|c| c.period > 0.0 && c.speed > 0.0 && c.reach > 0.0) }
+    pub fn usable(&self) -> bool { self.surfaces.len() > 1 && self.route.len() > 1 && !self.checkpoints.is_empty() && self.route.iter().all(|s| s.on.is_none_or(|i| i < self.surfaces.len())) && self.rollers.iter().all(|r| !r.lanes.is_empty() && r.period > 0.0 && r.guns > 0) && self.presses.iter().all(|p| p.period > 0.0) && self.gates.iter().all(|g| g.period > 0.0) && self.stones.iter().all(|s| s.period > 0.0) && self.cannons.iter().all(|c| c.period > 0.0 && c.speed > 0.0 && c.reach > 0.0) }
 }
 
 /// Lays a course piece by piece from where the last one ended.
@@ -270,47 +275,55 @@ impl Cursor {
         self.x = ax - self.h.cos() * s * radius;
         self.z = az - self.h.sin() * s * radius;
     }
+    /// A deck that may curve or climb.
+    #[allow(clippy::too_many_arguments)]
+    pub fn bed(&mut self, id: &'static str, mat: Mat, length: f64, width: f64, top: f64, turn: f64, rise: f64) {
+        if turn != 0.0 { self.climb(id, mat, length / turn.abs(), turn, width, top, rise); if mat == Mat::Metal { self.style(Style::Grate) } }
+        else if rise != 0.0 { self.ramp(id, length, width, top, top + rise); if mat == Mat::Wood { self.l.surfaces.last_mut().expect("the ramp").mat = mat; self.style(Style::Boards) } }
+        else { self.deck(id, mat, length, width, top, 0.5, 0.0); }
+    }
+    /// A point on the deck just laid.
+    pub fn on(&self, d: f64, q: f64) -> Spot { self.l.surfaces.last().expect("a deck was just laid").on(d, q) }
     pub fn drum(&mut self, id: &'static str, mat: Mat, radius: f64, top: f64, omega: f64) {
         self.l.turntables.push(Turntable { id, mat, x: self.x + self.h.sin() * radius, z: self.z - self.h.cos() * radius, top, radius, omega });
         self.mark(2.0 * radius, radius, 0.0); self.go(2.0 * radius);
     }
+    /// Takes the route past the middle of the disc just laid, at most `q` to the right of it.
+    pub fn weave_disc(&mut self, radius: f64, q: f64) { let (s, c) = self.h.sin_cos(); let from = self.at - 2.0 * radius; for p in self.l.route.iter_mut().filter(|p| p.at > from) { let q = q * (PI * (p.at - from) / (2.0 * radius)).sin(); p.x += c * q; p.z += s * q } }
     pub fn ramp(&mut self, id: &'static str, length: f64, width: f64, y0: f64, y1: f64) {
         let (x, z) = (self.x + self.h.sin() * length / 2.0, self.z - self.h.cos() * length / 2.0);
         self.l.surfaces.push(Surface { id, motion: Motion::Still, style: Style::Plates { across: 1, along: 3, chequered: true }, rail: Rail::None, mat: Mat::Metal, x, z, width, thick: 0.16, kind: Kind::Ramp { length, heading: self.h, y0, y1 } });
         self.mark(length, width / 2.0, 0.0); self.go(length);
     }
-    /// A girder with a swinging log every 3.8 units; each log is (swing, period, phase).
-    pub fn logs(&mut self, id: &'static str, top: f64, logs: &[(f64, f64, f64)]) {
-        let first = self.l.route.len();
-        for (i, &(amp, period, phase)) in logs.iter().enumerate() {
-            let d = 3.3 + 3.8 * i as f64;
-            self.l.pendulums.push(Pendulum { x: self.x + self.h.sin() * d, z: self.z - self.h.cos() * d, heading: self.h, pivot_y: top + 7.1, length: LOG_LENGTH, amp, period, phase });
-        }
-        self.deck(id, Mat::Metal, 6.4 + 3.8 * (logs.len() - 1) as f64, 1.8, top, 0.35, 0.0); self.style(Style::Girder);
+    /// A girder with a swinging log every 3.8 units; each log is (swing, period, phase). Where it curves or climbs it is made of boards.
+    pub fn logs(&mut self, id: &'static str, top: f64, turn: f64, rise: f64, logs: &[(f64, f64, f64)]) {
+        let first = self.l.route.len(); let length = 6.4 + 3.8 * (logs.len() - 1) as f64;
+        if turn == 0.0 && rise == 0.0 { self.deck(id, Mat::Metal, length, 1.8, top, 0.35, 0.0); self.style(Style::Girder) } else { self.bed(id, Mat::Wood, length, 2.0, top, turn, rise) }
+        for (i, &(amp, period, phase)) in logs.iter().enumerate() { let p = self.on(3.3 + 3.8 * i as f64, 0.0); self.l.pendulums.push(Pendulum { x: p.x, z: p.z, heading: p.heading, pivot_y: p.y + 7.1, length: LOG_LENGTH, amp, period, phase }) }
         for s in &mut self.l.route[first..] { s.half = 3.7 } // the frames the logs hang from
     }
-    /// A deck that slides from side to side.
+    /// A deck that slides from side to side, or `ahead` and back.
     #[allow(clippy::too_many_arguments)]
-    pub fn slider(&mut self, mat: Mat, length: f64, width: f64, top: f64, amp: f64, period: f64, phase: f64) {
-        let first = self.l.route.len(); self.deck("slider", mat, length, width, top, 0.4, 0.0); let i = self.l.surfaces.len() - 1; self.motion(Motion::Slide { dir: [self.h.cos(), self.h.sin()], amp, period, phase });
+    pub fn slider(&mut self, mat: Mat, length: f64, width: f64, top: f64, ahead: bool, amp: f64, period: f64, phase: f64) {
+        let first = self.l.route.len(); self.deck("slider", mat, length, width, top, 0.4, 0.0); let i = self.l.surfaces.len() - 1; self.motion(Motion::Slide { dir: if ahead { [self.h.sin(), -self.h.cos()] } else { [self.h.cos(), self.h.sin()] }, amp, period, phase });
         for s in &mut self.l.route[first..] { s.on = Some(i); s.half += amp }
     }
     /// Rows of barrels from edge to edge of the deck just laid, each with a single opening. `rows` holds the distance from the near edge and
     /// a number from 0 to 1 that picks the opening; it is never where the last one was. The route goes through the openings.
-    pub fn barrels(&mut self, length: f64, width: f64, top: f64, rows: &[(f64, f64)]) {
-        const TIGHT: f64 = 0.90; let (s, c) = self.h.sin_cos(); let (x0, z0) = (self.x - s * length, self.z + c * length); let edge = width / 2.0 - 0.42;
+    pub fn barrels(&mut self, length: f64, width: f64, rows: &[(f64, f64)]) {
+        const TIGHT: f64 = 0.90; let edge = width / 2.0 - 0.42;
         let shut = ((2.0 * edge - 1.55) / TIGHT).floor().max(0.0) as usize; let open = 2.0 * edge - TIGHT * shut as f64; // so many narrow spaces, and one wide enough to ride through
         let mut last = usize::MAX; let mut knots = vec![(0.0, 0.0)];
         for &(d, luck) in rows {
             let free: Vec<usize> = (0..=shut).filter(|&i| i != last || shut == 0).collect(); last = free[((luck * free.len() as f64) as usize).min(free.len() - 1)];
-            let mut q = -edge; for i in 0..shut + 2 { self.l.posts.push(Pole { pos: [x0 + s * d + c * q, top + BARREL_H / 2.0, z0 - c * d + s * q], r: BARREL_R, h: BARREL_H, barrel: true }); if i == last { for e in [-0.5, 0.5] { knots.push((d + e, q + open / 2.0)) } } q += if i == last { open } else { TIGHT } }
+            let mut q = -edge; for i in 0..shut + 2 { let p = self.on(d, q); self.l.posts.push(Pole { pos: [p.x, p.y + BARREL_H / 2.0, p.z], r: BARREL_R, h: BARREL_H, barrel: true }); if i == last { for e in [-0.5, 0.5] { knots.push((d + e, q + open / 2.0)) } } q += if i == last { open } else { TIGHT } }
         }
         knots.push((length, 0.0)); self.weave(length, &knots);
     }
     /// Bends the route over the last `length` units through these (distance, offset to the right) points.
     pub fn weave(&mut self, length: f64, knots: &[(f64, f64)]) {
-        let (s, c) = self.h.sin_cos(); let from = self.at - length;
-        for p in self.l.route.iter_mut().filter(|p| p.at > from && p.at < from + length) { let d = p.at - from; let w = knots.windows(2).find(|w| d <= w[1].0).map_or([(0.0, 0.0); 2], |w| [w[0], w[1]]); let k = (1.0 - (PI * (d - w[0].0) / (w[1].0 - w[0].0).max(1e-6)).cos()) / 2.0; let q = w[0].1 + (w[1].1 - w[0].1) * k; p.x += c * q; p.z += s * q }
+        let from = self.at - length; let deck = *self.l.surfaces.last().expect("a deck was just laid");
+        for p in self.l.route.iter_mut().filter(|p| p.at > from && p.at < from + length) { let d = p.at - from; let (s, c) = deck.on(d, 0.0).heading.sin_cos(); let w = knots.windows(2).find(|w| d <= w[1].0).map_or([(0.0, 0.0); 2], |w| [w[0], w[1]]); let k = (1.0 - (PI * (d - w[0].0) / (w[1].0 - w[0].0).max(1e-6)).cos()) / 2.0; let q = w[0].1 + (w[1].1 - w[0].1) * k; p.x += c * q; p.z += s * q }
     }
     pub fn motion(&mut self, m: Motion) { self.l.surfaces.last_mut().expect("a deck was just laid").motion = m }
     pub fn style(&mut self, s: Style) { self.l.surfaces.last_mut().expect("a deck was just laid").style = s }
@@ -353,7 +366,7 @@ pub fn classic(solid: bool) -> Level {
     c.drum("drumA", Metal, 2.3, 1.2, 0.35); c.go(1.1);
     c.drum("drumB", Wood, 2.1, 1.25, -0.42); c.go(1.1);
     c.checkpoint("deck9", 3.4, 4.2, 1.3);
-    c.logs("girder", 1.3, &[(0.42, 3.3, 0.0), (0.44, 2.9, 1.7), (0.46, 2.6, 3.6)]);
+    c.logs("girder", 1.3, 0.0, 0.0, &[(0.42, 3.3, 0.0), (0.44, 2.9, 1.7), (0.46, 2.6, 3.6)]);
     c.checkpoint("deck10", 4.0, 4.0, 1.3);
     c.ramp("ramp", 4.0, 1.9, 1.3, 2.2); c.go(2.2);
     c.l.finish = c.wood("deck11", 9.0, 7.0, 1.9); c.rail(Rail::Finish);
