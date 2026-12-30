@@ -3,7 +3,7 @@ use crate::{geo::Rng, level::*};
 use std::{f64::consts::PI, fmt, str::FromStr};
 
 /// Part of every map's random seed. Raise it when a change here alters existing maps.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 pub const SEED_MAX: usize = 12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,12 +68,12 @@ enum Twist { Wind, Gunfire, Barrels }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Section { Hops, Plank, Zigzag, Discs, Ramp, Logs, Ferry, Crumble, Sweep, Bounce, Belt, Slalom, Fan, Cannon, Ice, Flip, Bend, SBend, Stairs, Hump, Climb, Traps, Paws, Press, Gates, Lifts }
 
-/// How a section is laid, so that a trap which comes back is a different one to ride: how far it turns (radians, to either side) and climbs, how much wider or narrower it is, how many of the trap there are (0: as many as usual), and which of its patterns it has.
+/// How a section is laid, so that a trap which comes back is a different one to ride: how far it turns (radians, to either side) and climbs, how many of the trap there are (0: as many as usual), and which of its patterns it has.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Lay { turn: f64, rise: f64, wide: f64, n: usize, way: u8 }
-const PLAIN: Lay = Lay { turn: 0.0, rise: 0.0, wide: 1.0, n: 0, way: 0 };
+struct Lay { turn: f64, rise: f64, n: usize, way: u8 }
+const PLAIN: Lay = Lay { turn: 0.0, rise: 0.0, n: 0, way: 0 };
 impl Lay {
-    const fn turn(self, turn: f64) -> Lay { Lay { turn, ..self } } const fn rise(self, rise: f64) -> Lay { Lay { rise, ..self } } const fn wide(self, wide: f64) -> Lay { Lay { wide, ..self } }
+    const fn turn(self, turn: f64) -> Lay { Lay { turn, ..self } } const fn rise(self, rise: f64) -> Lay { Lay { rise, ..self } }
     const fn n(self, n: usize) -> Lay { Lay { n, ..self } }
 }
 const fn way(way: u8) -> Lay { Lay { way, ..PLAIN } }
@@ -154,13 +154,14 @@ fn challenge(p: Plan, t: &mut Tuning) {
 /// The story of a kind of place: its own trap by itself, then with a twist, then on other ground, then a finale nothing else has. What lies between changes the rhythm. No two places tell it alike.
 fn story(p: Plan) -> Vec<(Section, Lay)> {
     use Section::*; match p {
-        // a long ride on, then against the stream, up stairs that run down, round a corner, and three quick ones to take off from
-        Plan::Belts => vec![(Belt, PLAIN), (Bend, PLAIN.turn(1.0)), (Belt, way(1)), (Ramp, PLAIN), (Belt, way(2)), (SBend, PLAIN), (Belt, way(3)), (Hops, PLAIN.n(2)), (Belt, way(4))],
+        // a cheese factory: carried off, between the milk barrels, one belt the wrong way, up the spiral, the goods lift, down the steps, and a belt to take off from
+        Plan::Belts => vec![(Belt, PLAIN), (Bend, PLAIN.turn(1.0)), (Slalom, PLAIN.n(3)), (Belt, way(1)), (Climb, PLAIN.rise(1.5).turn(2.4)), (Lifts, PLAIN.n(3)), (Stairs, PLAIN), (Belt, way(2))],
         Plan::Ice => vec![(Ice, PLAIN), (Ramp, PLAIN), (Ice, way(1)), (Stairs, PLAIN), (Ice, way(2)), (Plank, PLAIN), (Ice, way(3))],
         // two pads, a tower, down the outside of it, round a corner in the air, and a leap frog across
         Plan::Bounce => vec![(Bounce, PLAIN), (Hump, PLAIN), (Bounce, way(1)), (Climb, PLAIN.rise(-1.6).turn(2.4)), (Bounce, way(2)), (Zigzag, PLAIN.n(2)), (Bounce, way(3))],
         Plan::Coaster => vec![(Hump, PLAIN), (SBend, PLAIN), (Hump, way(1)), (Climb, PLAIN.rise(1.5).turn(2.7)), (Bend, PLAIN.turn(0.8)), (Hump, way(2)), (Climb, PLAIN.rise(-1.2).turn(1.7)), (Hump, way(3))],
-        Plan::Ferries => vec![(Ferry, PLAIN), (Zigzag, PLAIN.n(2)), (Ferry, way(1)), (Bend, PLAIN.turn(1.4)), (Ferry, PLAIN.rise(1.4).n(3)), (Climb, PLAIN.rise(-1.2).turn(2.0)), (Ferry, way(2).n(4))],
+        // stepping stones, two small ferries, a windy pier, a passage to the far side, an old jetty, a ramp, and a barge that sails through gunfire
+        Plan::Ferries => vec![(Zigzag, PLAIN.n(2)), (Ferry, PLAIN), (Fan, PLAIN.turn(1.3)), (Ferry, way(1)), (Crumble, way(1)), (Ramp, PLAIN), (Ferry, way(2))],
         Plan::Wind => vec![(Fan, PLAIN), (Hops, PLAIN.n(2)), (Fan, way(1)), (Stairs, PLAIN), (Fan, PLAIN.turn(1.5)), (Plank, PLAIN), (Fan, way(2))],
         Plan::Cats => vec![(Paws, PLAIN.n(3)), (Plank, PLAIN), (Paws, way(1)), (SBend, PLAIN), (Paws, PLAIN.turn(1.5).n(4)), (Hops, PLAIN.n(2)), (Paws, way(2))],
         // weave, hop, weave round a corner, up, and islands with a trap on each
@@ -170,8 +171,10 @@ fn story(p: Plan) -> Vec<(Section, Lay)> {
         Plan::Logs => vec![(Logs, PLAIN.n(3)), (Stairs, PLAIN), (Logs, PLAIN.turn(1.5).n(3)), (Hops, PLAIN.n(2)), (Logs, PLAIN.rise(-1.1).n(3)), (Bend, PLAIN.turn(1.2)), (Logs, way(1).n(6))],
         Plan::Press => vec![(Press, PLAIN.n(2)), (Plank, PLAIN), (Press, way(1)), (Bend, PLAIN.turn(1.5)), (Stairs, PLAIN), (Press, PLAIN.turn(1.2).n(3)), (Hops, PLAIN.n(2)), (Press, way(2).n(4))],
         Plan::Gates => vec![(Gates, PLAIN.n(2)), (Ramp, PLAIN), (Gates, PLAIN.turn(1.4).n(3)), (Plank, PLAIN), (Stairs, PLAIN), (Gates, PLAIN.rise(-1.4).n(3)), (SBend, PLAIN), (Gates, way(1).n(4))],
-        Plan::Flip => vec![(Flip, PLAIN), (Ramp, PLAIN), (Flip, PLAIN.turn(1.5).n(4)), (Bend, PLAIN.turn(1.3)), (Flip, PLAIN.rise(1.5).n(4)), (Climb, PLAIN.rise(-1.6).turn(2.3)), (Flip, way(1).n(5))],
-        Plan::Lifts => vec![(Lifts, PLAIN.n(3).wide(1.2)), (Bend, PLAIN.turn(1.0)), (Lifts, way(1)), (Zigzag, PLAIN.n(2)), (Lifts, PLAIN.turn(1.5).n(3)), (Climb, PLAIN.rise(-1.2).turn(2.4)), (Lifts, PLAIN.rise(1.6).n(5))],
+        // a leap to begin with, block to block, a snaking bend, a beam to hop, steps, one long block to dash across, a spring pad, and a chequered floor that keeps turning
+        Plan::Flip => vec![(Ramp, PLAIN), (Flip, PLAIN), (SBend, PLAIN), (Sweep, PLAIN), (Stairs, PLAIN), (Flip, way(1)), (Bounce, PLAIN), (Flip, way(2))],
+        // in through sliding doors, lift to lift, a catwalk, the elevator to the top floor, a bend and the back stairs, and a floor that moves like the sea
+        Plan::Lifts => vec![(Gates, PLAIN.n(3)), (Lifts, PLAIN.n(3)), (Plank, PLAIN), (Lifts, way(1)), (Bend, PLAIN.turn(1.4)), (Stairs, PLAIN), (Lifts, way(2))],
         Plan::Barrels => vec![(Slalom, PLAIN.n(3)), (Hops, PLAIN.n(2)), (Slalom, PLAIN.turn(1.3).n(3)), (Stairs, PLAIN), (Slalom, PLAIN.rise(-1.0).n(4)), (Bend, PLAIN.turn(1.5)), (Slalom, way(1))],
         // one of everything, each at its worst
         _ => vec![(Paws, way(2)), (Bend, PLAIN.turn(0.9)), (Cannon, PLAIN), (Hops, PLAIN.n(2)), (Crumble, PLAIN.turn(1.0).n(5)), (Press, way(2).n(3)), (SBend, PLAIN), (Sweep, way(1)), (Stairs, PLAIN), (Gates, PLAIN.rise(-1.2).n(3)), (Bend, PLAIN.turn(1.5)), (Traps, way(1)), (Hops, way(1).n(2)), (Discs, way(2))],
@@ -179,7 +182,7 @@ fn story(p: Plan) -> Vec<(Section, Lay)> {
 }
 /// Official maps tell the story as written. On others the two middle returns of the trap may swap places, and so may what lies between.
 fn themed(r: &mut Rng, code: &MapCode, p: Plan) -> Vec<Beat> {
-    let mut v = story(p); if crate::stock::theme(code).is_none() && !matches!(p, Plan::Gauntlet | Plan::Clock | Plan::Coaster) { let own = v[0].0; for trap in [true, false] { let i: Vec<usize> = (1..v.len() - 1).filter(|&i| (v[i].0 == own) == trap).collect(); let (a, b) = (i[pick(r, i.len())], i[pick(r, i.len())]); v.swap(a, b) } }
+    let mut v = story(p); if crate::stock::theme(code).is_none() && !matches!(p, Plan::Gauntlet | Plan::Clock | Plan::Coaster) { let own = v[v.len() - 1].0; let first = v.iter().position(|b| b.0 == own).unwrap_or(0); for trap in [true, false] { let i: Vec<usize> = (1..v.len() - 1).filter(|&i| i != first && (v[i].0 == own) == trap).collect(); if i.len() > 1 { let (a, b) = (i[pick(r, i.len())], i[pick(r, i.len())]); v.swap(a, b) } } }
     v.into_iter().map(|(s, y)| (s, y, None)).collect()
 }
 /// The kind of place a code leads to; the same however often the layout has to be retried.
@@ -242,17 +245,18 @@ fn lay(code: &MapCode, attempt: u32, plan: Plan) -> Level {
                 let n = many(if k < 0.4 { t.logs - 1 } else { t.logs }); let (one, start) = (at(&mut r, t.period), r.next() * 2.0 * PI); // or all of them as one long wave
                 let logs: Vec<_> = (0..n).map(|i| if y.way == 1 { (0.44, one, start - 1.4 * i as f64) } else { (0.40 + 0.06 * r.next(), at(&mut r, t.period), r.next() * 2.0 * PI) }).collect(); c.logs("girder", top, turn, rise, &logs); top += rise
             }
-            Ferry => {
-                let n = many(2); let (period, start, flip) = (at(&mut r, t.slide_period), r.next(), coin(&mut r)); let w = 3.4 * wide.max(0.85) * if y.way == 2 { 0.8 } else { 1.0 };
-                for i in 0..n { let last = i + 1 == n; let gap = at(&mut r, t.gap).min(1.5); c.go(if y.way == 1 { gap.min(1.2) } else { gap }); top += rise / n as f64; let mat = if r.next() < 0.5 { Mat::Metal } else { Mat::Wood }; let len = if y.way == 2 { 2.8 } else { 3.4 };
-                    // alone they go from side to side as they like; way 1 comes and goes, so that the gap opens and shuts; way 2 is a school of them, each a step behind the one before
-                    let (amp, own, phase) = match y.way { 1 => (0.55, period * 0.9, PI * i as f64 + start * 2.0 * PI), 2 => (at(&mut r, t.slide) * 0.8, period, 2.0 * PI * (start + 0.2 * i as f64) * flip), _ => (at(&mut r, t.slide), at(&mut r, t.slide_period), r.next() * 2.0 * PI) };
-                    c.slider(mat, len, w, top, y.way == 1, amp, own, phase); if mat == Mat::Metal { metal_top(&mut c, &mut r, len, w) } if last { c.go(at(&mut r, t.gap).min(1.5)) } }
+            // way 1: one long passage from side to side, to a landing that lies out of reach; way 2: a barge that sails straight on between guns, with everyone aboard dodging
+            Ferry if y.way > 0 => {
+                let period = at(&mut r, t.slide_period); let w = 4.1 * wide.max(0.85); let phase = r.next() * 2.0 * PI; let sails = y.way == 2; let (len, far, side) = if sails { (5.4, 5.0, 0.0) } else { (5.0, 2.4, coin(&mut r)) }; let first = c.l.route.len(); let (x0, z0) = (c.x, c.z); let (s, co) = c.h.sin_cos();
+                c.go(0.45); let ahead = if sails { far } else { 0.0 }; c.shift(ahead, side * far); c.slider(Mat::Wood, len, w, top, sails, far, period * if sails { 2.6 } else { 1.9 }, phase); c.shift(ahead, side * far); c.go(0.45); // near enough to roll aboard
+                if sails { for p in &mut c.l.route[first..] { p.half = p.half.max(6.0) } let (speed, reload, start, back) = (at(&mut r, t.shot), at(&mut r, t.reload), r.next(), 4.6); let mut q = coin(&mut r); for i in 0..3 { let d = 5.2 + 3.0 * i as f64; c.l.cannons.push(crate::level::Cannon { x: x0 + s * d - co * q * back, z: z0 - co * d - s * q * back, top, heading: c.h + q * PI / 2.0, reach: back + w * 0.32, speed, period: reload, phase: reload * (start + 0.4 * i as f64) }); q = -q } }
             }
+            Ferry => { for _ in 0..many(2) {
+                c.go(at(&mut r, t.gap).min(1.5)); let (amp, period, phase) = (at(&mut r, t.slide), at(&mut r, t.slide_period), r.next() * 2.0 * PI); let w = 3.4 * wide.max(0.85); let mat = if r.next() < 0.5 { Mat::Metal } else { Mat::Wood }; c.slider(mat, 3.4, w, top, false, amp, period, phase); if mat == Mat::Metal { metal_top(&mut c, &mut r, 3.4, w) } } c.go(at(&mut r, t.gap).min(1.5)) }
             // an old rope bridge: long narrow boards that hold for longer
             Crumble if y.way == 1 => { for i in 0..3 { c.go(if i == 0 { at(&mut r, t.gap) * 0.7 } else { 0.55 }); let hold = at(&mut r, t.hold) * 1.35; c.deck("cracked", Mat::Wood, 5.0, 1.35 * t.width.max(0.8), top, 0.2, 0.0); c.style(Style::Cracked); c.motion(Motion::Crumble { hold }) } c.go(at(&mut r, t.gap) * 0.7) }
             Crumble => {
-                let n = many(3 + pick(&mut r, 2)); for i in 0..n { c.go(at(&mut r, t.gap) * 0.75); if i > 0 { c.h += turn / (n - 1) as f64 } top += rise / n as f64; let hold = at(&mut r, t.hold); c.deck("cracked", Mat::Wood, 2.5, 2.5 * t.width * y.wide, top, 0.2, 0.0); c.style(Style::Cracked); c.motion(Motion::Crumble { hold }) }
+                let n = many(3 + pick(&mut r, 2)); for i in 0..n { c.go(at(&mut r, t.gap) * 0.75); if i > 0 { c.h += turn / (n - 1) as f64 } top += rise / n as f64; let hold = at(&mut r, t.hold); c.deck("cracked", Mat::Wood, 2.5, 2.5 * t.width, top, 0.2, 0.0); c.style(Style::Cracked); c.motion(Motion::Crumble { hold }) }
                 c.go(at(&mut r, t.gap) * 0.75)
             }
             // two beams from opposite sides, one after the other
@@ -266,14 +270,12 @@ fn lay(code: &MapCode, attempt: u32, plan: Plan) -> Level {
                 let side = if y.way == 3 { q * if i % 2 == 0 { 0.3 } else { -0.3 } } else { 0.0 }; c.deck("pad", Mat::Metal, PAD, 2.7 * wide, top, 0.5, side); c.style(Style::Pad); c.motion(Motion::Bounce { up: BOUNCE }) } c.go(at(&mut r, t.bounce_gap)); top = (top + if y.way == 3 { -0.5 } else { 0.3 }).max(0.0); rest_length = 5.0 }
             Bounce => { c.deck("pad", Mat::Metal, PAD, 2.6, top, 0.5, 0.0); c.style(Style::Pad); c.motion(Motion::Bounce { up: BOUNCE }); c.go(at(&mut r, t.bounce_gap)); top += 0.5 + r.next() * 0.3; rest_length = 5.8 }
             Belt if plan == Plan::Belts => {
-                let (far, fast) = if code.difficulty == Difficulty::Easy { (1.6, 2.4) } else { (1.4, 2.5) }; let v = (at(&mut r, t.belt) * 1.4).min(fast); /* a belt that runs backwards has to leave enough speed for the jump after it */ let mut q = coin(&mut r);
+                let v = (at(&mut r, t.belt) * 1.4).min(2.4); /* a belt that runs backwards has to leave enough speed for the jump after it */
                 let belt = |c: &mut Cursor, len: f64, w: f64, top: f64, speed: f64| { c.deck("belt", Mat::Metal, len, w * wide, top, 0.4, 0.0); c.style(Style::Belt); c.motion(Motion::Belt { speed }) };
                 match y.way {
-                    0 => belt(&mut c, 8.0, 2.6, top, v * 0.8), // carried along
-                    1 => for i in 0..3 { if i > 0 { c.go(at(&mut r, t.gap).min(far)) } belt(&mut c, 4.4, 2.3, top, v * q); q = -q }, // the floor changes its mind
-                    2 => for i in 0..4 { if i > 0 { top += 0.35 } belt(&mut c, 3.0, 2.3, top, -v * 0.62); if i < 3 { c.go(0.8) } }, // up a moving staircase, the wrong way
-                    3 => for i in 0..4 { if i > 0 { c.go(0.8); c.h += 0.34 * q } belt(&mut c, 3.6, 2.6, top, v * if i % 2 == 0 { 0.5 } else { -0.4 }) }, // round a corner
-                    _ => { for i in 0..3 { if i > 0 { c.go(far + 0.2 * i as f64) } belt(&mut c, 4.0, 2.3 - 0.25 * i as f64, top, v * (0.7 + 0.2 * i as f64)) } c.go(2.2); top = (top - 0.3).max(0.0); rest_length = 6.5 } // faster, narrower, and off the end
+                    0 => { belt(&mut c, 8.0, 2.6, top, v * 0.8); c.go(1.4) } // carried along, and off the end
+                    1 => { belt(&mut c, 7.0, 2.4, top, -v * 0.8); c.go(0.9) } // the only one that runs the wrong way: arrive with speed and keep pushing
+                    _ => { belt(&mut c, 8.5, 2.2, top, v); c.go(3.3); top = (top - 0.6).max(0.0); rest_length = 7.5 } // a run-up: the last leap is too far for a wheel that brakes
                 }
             }
             // a belt alone hardly bothers anyone; this one runs through two gates, or away from them
@@ -288,7 +290,7 @@ fn lay(code: &MapCode, attempt: u32, plan: Plan) -> Level {
             }
             Fan => {
                 // way 1 has a hop in the middle of the gust; way 2 is a string of small decks with a fan on either side
-                let (parts, gap, len) = match y.way { 1 => (2, 1.1, 9.0), 2 => (4, 1.1, 14.5), _ => (1, 0.0, 9.0) }; let w = if twist == Some(Twist::Barrels) { 3.5 } else if y.way == 2 { 2.7 * t.width } else { 2.8 * t.width } * y.wide; let metal = r.next() < 0.5; let each = (len - gap * (parts - 1) as f64) / parts as f64; let (h, x0, z0) = (c.h, c.x, c.z);
+                let (parts, gap, len) = match y.way { 1 => (2, 1.1, 9.0), 2 => (4, 1.1, 14.5), _ => (1, 0.0, 9.0) }; let w = if twist == Some(Twist::Barrels) { 3.5 } else if y.way == 2 { 2.7 * t.width } else { 2.8 * t.width }; let metal = r.next() < 0.5; let each = (len - gap * (parts - 1) as f64) / parts as f64; let (h, x0, z0) = (c.h, c.x, c.z);
                 for i in 0..parts { if i > 0 { c.go(gap) } c.bed("windy", if metal { Mat::Metal } else { Mat::Wood }, each, w, top, turn, 0.0); if metal && turn == 0.0 { metal_top(&mut c, &mut r, each, w) } }
                 let mut q = if turn == 0.0 { coin(&mut r) } else { -turn.signum() }; let fans = if y.way == 2 { 2 } else { 1 }; let (period, start) = (3.6 + r.next() * 1.4, r.next()); // round a corner it blows outwards
                 for i in 0..fans { let p = if turn != 0.0 { c.on(each / 2.0, 0.0) } else { let d = len * (i as f64 + 0.5) / fans as f64; let (s, co) = h.sin_cos(); Spot { x: x0 + s * d, y: top, z: z0 - co * d, heading: h } }; c.l.fans.push(crate::level::Fan { x: p.x, z: p.z, top, heading: p.heading + q * PI / 2.0, half: 3.0, back: w / 2.0 + 1.5, force: at(&mut r, t.wind), period, phase: 2.0 * PI * (start + 0.5 * i as f64) }); q = -q }
@@ -313,9 +315,14 @@ fn lay(code: &MapCode, attempt: u32, plan: Plan) -> Level {
                 let cheese = r.next() < 0.5 && twist.is_some(); let stones = if twist.is_none() { 2 } else { 0 }; let len = if stones > 0 { 11.4 } else { 9.0 }; let w = 3.9 * t.width.max(0.85); let g = at(&mut r, t.grip); c.deck("slick", Mat::Metal, len, w, top, 0.5, 0.0); c.style(Style::Slick); c.motion(Motion::Slip { grip: g, cheese });
                 if twist == Some(Twist::Barrels) { let rows = [(5.0, r.next())]; /* one row: there is no turning quickly on ice */ c.barrels(len, w, &rows) } else { stones_on(&mut c, &mut r, &t, k, stones, 4.2, w) }
             }
+            // one long block, to be crossed in a single dash between two turns
+            Flip if y.way == 1 => { let period = at(&mut r, t.flip) * 1.2; c.go(0.9); c.deck("flip", Mat::Metal, 9.0, 2.5 * t.width.max(0.8), top, 0.3, 0.0); c.style(Style::Block); c.motion(Motion::Flip { period, phase: period * r.next() }); c.go(0.9) }
+            // a chequered floor: two rows of tiles side by side, never both turning, and always a safe one to steer to
+            Flip if y.way == 2 => { let (period, start, w, q) = (at(&mut r, t.flip) * 0.75, r.next(), 1.95, coin(&mut r)); c.go(0.9); for i in 0..6 { if i > 0 { c.go(0.06) } let phase = start - 0.27 * i as f64; c.deck("flip", Mat::Metal, 2.34, w, top, 0.3, q * (w / 2.0 + 0.03)); c.style(Style::Block); c.motion(Motion::Flip { period, phase: period * phase });
+                let mut other = *c.l.surfaces.last().expect("the tile"); let (s, co) = c.h.sin_cos(); other.x -= co * q * (w + 0.06); other.z -= s * q * (w + 0.06); other.motion = Motion::Flip { period, phase: period * (phase + 0.5) }; c.l.surfaces.push(other) } c.go(0.9) }
             Flip => {
-                let period = at(&mut r, t.flip) * if y.way == 1 { 1.12 } else { 1.0 }; let start = r.next(); let n = many(3); let behind = if y.way == 1 { 0.19 } else { 0.22 }; // way 1: a long wave that rolls along with the wheel
-                for i in 0..n { c.go(at(&mut r, t.gap) * 0.7); if i > 0 { c.h += turn / (n - 1) as f64 } top += rise / n as f64; c.deck("flip", Mat::Metal, if y.way == 1 { 2.4 } else { 2.7 }, 2.7 * t.width.max(0.8), top, 0.3, 0.0); c.style(Style::Block); c.motion(Motion::Flip { period, phase: period * (start - behind * i as f64) }) }
+                let period = at(&mut r, t.flip); let start = r.next(); let n = many(3);
+                for i in 0..n { c.go(at(&mut r, t.gap) * 0.7); c.deck("flip", Mat::Metal, 2.7, 2.7 * t.width.max(0.8), top, 0.3, 0.0); c.style(Style::Block); c.motion(Motion::Flip { period, phase: period * (start - 0.22 * i as f64) }) }
                 c.go(at(&mut r, t.gap) * 0.7)
             }
             // islands: a hop from one to the next, and a trap on this side or that
@@ -349,11 +356,12 @@ fn lay(code: &MapCode, attempt: u32, plan: Plan) -> Level {
                 top += rise
             }
             Lifts => {
-                let (period, start) = (at(&mut r, t.gate), r.next()); let (n, w) = if plan == Plan::Lifts { (many(4), 3.0 * wide * y.wide) } else { (3, 3.3 * wide.max(0.85)) };
-                // way 1: two long ones that go far up and down, slowly, to ride along on
-                if y.way == 1 { for i in 0..2 { c.go(1.0); c.deck("lift", Mat::Metal, 5.2, w * 1.15, top + 0.15, 0.4, 0.0); metal_top(&mut c, &mut r, 5.2, w * 1.15); c.motion(Motion::Lift { amp: 0.55, period: period * 1.35, phase: 2.0 * PI * (start + 0.25 * i as f64) }) } c.go(1.0); top += 0.2 }
-                else { for i in 0..n { c.go(at(&mut r, t.gap).min(1.4)); if i > 0 { c.h += turn / (n - 1) as f64 } top += rise / n as f64; let amp = at(&mut r, t.lift); c.deck("lift", if i % 2 == 0 { Mat::Metal } else { Mat::Wood }, 3.2, w, top, 0.4, 0.0); if i % 2 == 0 { metal_top(&mut c, &mut r, 3.2, w) } c.motion(Motion::Lift { amp, period, phase: 2.0 * PI * (start + if rise != 0.0 { 0.13 } else { 0.25 } * i as f64) }) }
-                    c.go(at(&mut r, t.gap).min(1.4)) }
+                let (period, start) = (at(&mut r, t.gate), r.next()); let (n, w) = if plan == Plan::Lifts { (many(4), 2.4 * wide) } else { (many(3), 3.3 * wide.max(0.85)) };
+                // way 1: the elevator, one great platform up to the next floor; way 2: a row of narrow ones that rise and sink as one long wave, to be ridden like the sea
+                if y.way == 1 { c.go(0.3); c.deck("lift", Mat::Metal, 5.6, w * 1.1, top + 0.8, 0.4, 0.0); metal_top(&mut c, &mut r, 5.6, w * 1.1); c.motion(Motion::Lift { amp: 0.9, period: period * 1.7, phase: 2.0 * PI * start }); c.go(0.3); top += 1.6 }
+                else if y.way == 2 { c.go(0.8); for i in 0..10 { if i > 0 { c.go(0.05) } c.deck("lift", if i % 2 == 0 { Mat::Metal } else { Mat::Wood }, 1.6, 2.1 * wide, top, 0.4, 0.0); c.motion(Motion::Lift { amp: 0.5, period, phase: 2.0 * PI * (start - 0.1 * i as f64) }) } c.go(0.8) }
+                else { let far = if plan == Plan::Lifts { 1.75 } else { 1.4 }; for i in 0..n { c.go(at(&mut r, t.gap).min(far)); if i > 0 { c.h += turn / (n - 1) as f64 } top += rise / n as f64; let amp = at(&mut r, t.lift); c.deck("lift", if i % 2 == 0 { Mat::Metal } else { Mat::Wood }, 3.2, w, top, 0.4, 0.0); if i % 2 == 0 { metal_top(&mut c, &mut r, 3.2, w) } c.motion(Motion::Lift { amp, period, phase: 2.0 * PI * (start + if rise != 0.0 { 0.13 } else { 0.25 } * i as f64) }) }
+                    c.go(at(&mut r, t.gap).min(far)) }
             }
             Bend => bend(&mut c, &mut r, &t, top, turn),
             SBend => { let (turn, radius) = ((1.0 + r.next() * 0.35) * coin(&mut r), 4.6 + r.next()); let metal = r.next() < 0.5; for q in [1.0, -1.0] { c.arc("bend", if metal { Mat::Metal } else { Mat::Wood }, radius, turn * q, 2.25 * t.width, top); if metal { c.style(Style::Grate) } } }

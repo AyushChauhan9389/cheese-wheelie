@@ -240,6 +240,8 @@ impl Cursor {
         let mut c = Cursor { x: 0.0, z: 4.0, h: 0.0, at: 0.0, l: Level::default() };
         c.l.checkpoints.push(Spot { x: 0.0, y: 0.0, z: 1.5, heading: 0.0 }); c
     }
+    /// Moves on without making the way any longer, for what is carried across.
+    pub fn shift(&mut self, ahead: f64, right: f64) { let (s, c) = self.h.sin_cos(); self.x += s * ahead + c * right; self.z += s * right - c * ahead }
     pub fn go(&mut self, d: f64) { self.x += self.h.sin() * d; self.z -= self.h.cos() * d; self.at += d; }
     fn mark(&mut self, length: f64, half: f64, side: f64) {
         let n = (length / 0.5).ceil();

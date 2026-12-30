@@ -1,5 +1,5 @@
 //! Random maps: always the same for a code, never crossing themselves, always jumpable, and finishable by the bot.
-use cheese_core::{bot, camera::CHASE, generate::*, legs::{dull, legs}, level::*, physics::*, stock::{self, STOCK}}; use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use cheese_core::{bot, camera::CHASE, generate::*, legs::{dull, faults, legs, support}, level::*, physics::*, stock::{self, STOCK}}; use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 /// Runs a check over many maps on a few threads per difficulty.
 fn each(d: Difficulty, n: usize, check: impl Fn(&MapCode, Level) + Sync) {
@@ -21,10 +21,11 @@ fn sound(c: &MapCode, l: Level) {
     for s in l.route.iter().filter(|s| s.at > 1.0 && s.at < l.route[l.route.len() - 1].at - 1.0) { for p in &l.posts { assert!((s.x - p.pos[0]).hypot(s.z - p.pos[2]) > p.r + if p.barrel { 0.3 } else { 0.4 }, "{c}: post in the way at {}", s.at) } }
     for w in l.route.windows(2) {
         let gap = w[1].at - w[0].at; if gap < 0.6 { continue }
-        let (from, to) = (under(&w[0]).unwrap(), under(&w[1]).unwrap()); let rise = to.y - from.y; let (up, gap): (f64, f64) = match l.surfaces.get(from.id as usize - 1) { Some(Surface { motion: Motion::Bounce { up }, kind: Kind::Box { length, .. }, .. }) => (*up, gap + length), _ => (5.6, gap) };
+        let (from, to) = (under(&w[0]).unwrap(), under(&w[1]).unwrap()); let best = |g: &Ground, up: f64| match l.surfaces.get(g.id as usize - 1) { Some(s) if let Motion::Lift { amp, .. } = s.motion => g.y - s.rise(0.0) + up * amp, _ => g.y }; let rise = best(&to, -1.0) - best(&from, 1.0); // nobody has to hop on or off a lift at the wrong moment
+        let (up, gap): (f64, f64) = match l.surfaces.get(from.id as usize - 1) { Some(Surface { motion: Motion::Bounce { up }, kind: Kind::Box { length, .. }, .. }) => (*up, gap + length), _ => (5.6, gap) };
         // a hop leaves at 5.6 up against a pull of 15, a spring pad throws harder; 3.6 is an easy speed to reach on the shortest deck
-        let air = (up + (up * up - 30.0 * rise).sqrt()) / 15.0;
-        assert!(gap < 0.95 * 3.6 * air, "{c}: gap of {gap:.2} with a rise of {rise:.2} at {}", w[0].at);
+        let air = (up + (up * up - 30.0 * rise).sqrt()) / 15.0; let belt = if let Some(Motion::Belt { speed }) = l.surfaces.get(from.id as usize - 1).map(|s| s.motion) { speed.max(0.0) } else { 0.0 }; // a belt adds its own speed, which fades in the air
+        assert!(gap < 0.95 * (3.6 * air + belt * 0.45), "{c}: gap of {gap:.2} with a rise of {rise:.2} at {}", w[0].at);
     }
     // the camera passes under an arch even in the middle of a hop; the beam's underside is 1.25 below the muzzle
     for q in l.rollers.iter().filter(|q| q.muzzle[1] == 0.0) { assert!(q.muzzle[2] - 1.25 > CHASE.h + 5.6 * 5.6 / 30.0 + 0.5, "{c}: the camera hits an arch") }
@@ -75,7 +76,7 @@ fn maps_have_not_changed() {
     let sum = |code: &str| { let l = generate(&code.parse().unwrap()); (l.surfaces.len(), (l.finish.x * 100.0).round() as i64, (l.finish.z * 100.0).round() as i64) };
     assert_eq!([sum("EASY-CHEESE"), sum("NORMAL-CHEESE"), sum("HARD-CHEESE")], GOLDEN);
 }
-const GOLDEN: [(usize, i64, i64); 3] = [(33, -1057, -16359), (33, -4625, 5108), (25, -2193, -3723)];
+const GOLDEN: [(usize, i64, i64); 3] = [(19, 5862, -9337), (26, -6435, -3889), (23, 8475, -5235)];
 /// The maps that ship with the game: 20 different ones, each finishable.
 #[test]
 fn bot_finishes_every_stock_map() {
@@ -86,12 +87,18 @@ fn bot_finishes_every_stock_map() {
 #[test]
 fn every_stock_map_is_its_own_place() {
     let set = |f: &dyn Fn(&stock::Stock) -> String| STOCK.iter().map(f).collect::<std::collections::HashSet<_>>().len(); assert_eq!(set(&|m| m.plan.name().into()), 20); assert_eq!(set(&|m| format!("{:?}", stock::level(m.code.as_ref()).look)), 20); assert!(STOCK.iter().all(|m| m.plan != Plan::Trail));
-    // every trap has one home; only the last map mixes them, and the three with slopes share bumpers and beams
-    let mut homes: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
-    for m in STOCK.iter().filter(|m| m.plan != Plan::Gauntlet) { let l = stock::level(m.code.as_ref()); let slopes = matches!(m.plan, Plan::Climb | Plan::Rush | Plan::Pinball); let moves = |f: fn(&Motion) -> bool| l.surfaces.iter().any(|s| f(&s.motion));
-        for (trap, here) in [("guns", !l.rollers.is_empty() && m.plan == Plan::Climb || !l.cannons.is_empty()), ("beams", !l.sweepers.is_empty() && !slopes), ("fans", !l.fans.is_empty()), ("logs", !l.pendulums.is_empty()), ("discs", !l.turntables.is_empty()), ("mousetraps", !l.traps.is_empty()), ("paws", l.presses.iter().any(|p| p.side != 0.0)), ("presses", l.presses.iter().any(|p| p.side == 0.0)), ("gates", !l.gates.is_empty()), ("barrels", l.posts.iter().any(|p| p.barrel)),
-            ("ferries", moves(|m| matches!(m, Motion::Slide { .. }))), ("lifts", moves(|m| matches!(m, Motion::Lift { .. }))), ("belts", moves(|m| matches!(m, Motion::Belt { .. })) && m.plan != Plan::Press), ("crumbling", moves(|m| matches!(m, Motion::Crumble { .. }))), ("pads", moves(|m| matches!(m, Motion::Bounce { .. }))), ("stones", !l.stones.is_empty()), ("ice", moves(|m| matches!(m, Motion::Slip { .. }))), ("flips", moves(|m| matches!(m, Motion::Flip { .. })))] { if here { homes.entry(trap).or_default().push(&m.name) } } }
-    assert_eq!(homes.len(), 18); for (trap, maps) in &homes { assert_eq!(maps.len(), 1, "{trap} are on {maps:?}") }
+    // every trap has one home. Maps may borrow, but no trap fills most of two of them; only the last map mixes them all, and the three with slopes share theirs
+    let main = |m: &stock::Stock| { let l = legs(&stock::level(m.code.as_ref())); let mut far: std::collections::BTreeMap<String, f64> = Default::default(); for g in &l { for t in g.traps() { *far.entry(t.into()).or_default() += g.end - g.at } } far.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0 };
+    let mut homes: std::collections::BTreeMap<String, Vec<&str>> = Default::default(); for m in STOCK.iter().filter(|m| m.plan != Plan::Gauntlet && !on_slopes(m)) { homes.entry(main(m)).or_default().push(&m.name) } for (trap, maps) in &homes { assert_eq!(maps.len(), 1, "{trap} fills most of {maps:?}") }
+}
+fn on_slopes(m: &stock::Stock) -> bool { matches!(m.plan, Plan::Climb | Plan::Rush | Plan::Pinball) }
+/// Maps that still have to be redone to pass the test below. Take a map out when it is done; nothing may ever be added.
+const TO_DO: [&str; 15] = ["Burrata", "Ricotta", "Edam", "Provolone", "Emmental", "Feta", "Colby", "Pecorino", "Limburger", "Raclette", "Appenzell", "Paneer", "Parmesan", "Caerphilly", "Taleggio"];
+/// Judged by what the player does, not by numbers: no trap too often, nowhere the same thing twice, enough different things, and no two maps with the same things around their trap.
+#[test]
+fn finished_maps_ask_for_something_new_every_time() {
+    let mut around: Vec<(std::collections::BTreeSet<String>, &str)> = vec![];
+    for m in STOCK.iter() { let l = legs(&stock::level(m.code.as_ref())); let bad = faults(&l, on_slopes(m)); if TO_DO.contains(&m.name.as_str()) { println!("to do: {}: {bad:?}", m.name); continue } assert!(bad.is_empty(), "{}: {bad:?}", m.name); let s = support(&l); if let Some(o) = around.iter().find(|o| o.0 == s) { panic!("{} and {} are both made of {s:?}", m.name, o.1) } around.push((s, &m.name)) }
 }
 /// The last slope of Raclette parts in two: both ways can be ridden to the end, and the narrow one is quicker.
 #[test]
@@ -123,7 +130,7 @@ fn no_boosted_hop_skips_a_trap() {
             let [x, z] = l.spot(&w[0], t); let Some(g) = ground_at(&l, x, z, 1e9, false, t, &[]) else { continue }; let heading = dir + turn; let mut r = Ride::new(l.clone()); r.reset(Spot { x, y: g.y, z, heading }); r.t = t; r.v = 5.7; r.wx = heading.sin() * r.v; r.wz = -heading.cos() * r.v; r.boost = 1.0; let mut flew = false;
             for k in 0..260 { r.step(1.0 / 120.0, Input { lean: -9.0 * r.lean - 1.3 * r.lean_rate, throttle: 1.0, jump: k == 0, boost: true }); let pad = k > 10 && r.events.iter().any(|e| matches!(e, Event::Bounce)); r.events.clear(); flew |= !r.grounded; if r.crash.is_some() || pad || flew && r.grounded { break } } if r.crash.is_some() { continue }
             let id = |s: &Step| l.surfaces.iter().position(|d| { let (sn, c) = d.heading().sin_cos(); let (dx, dz) = (s.x - d.x, s.z - d.z); matches!(d.kind, Kind::Box { length, .. } if (dx * sn - dz * c).abs() < length / 2.0 + 0.01) && (dx * c + dz * sn).abs() < d.width / 2.0 }); let (from, to) = (id(&l.route[i]), id(&l.route[near(r.x, r.z, r.t)]));
-            let mut over: Vec<usize> = l.route[i..=near(r.x, r.z, r.t).max(i)].iter().filter_map(id).filter(|d| Some(*d) != from && Some(*d) != to && l.surfaces[*d].motion != Motion::Still).collect(); over.dedup(); assert!(over.len() < 2, "{}: a hop from {:.0} flies over {:?}", m.name, w[0].at, over.iter().map(|d| l.surfaces[*d].id).collect::<Vec<_>>());
+            let floor = |d: usize| { let at = l.route.iter().position(|s| id(s) == Some(d)).unwrap_or(0); l.route[..=at].windows(2).filter(|w| w[1].at - w[0].at > 0.6).count() }; /* small pieces that lie against each other are one floor */ let mut over: Vec<usize> = l.route[i..=near(r.x, r.z, r.t).max(i)].iter().filter_map(id).filter(|d| Some(*d) != from && Some(*d) != to && l.surfaces[*d].motion != Motion::Still && (l.surfaces[*d].length() > 2.45 || ![from, to].into_iter().flatten().any(|e| floor(e) == floor(*d)))).collect(); over.dedup(); assert!(over.len() < 2, "{}: a hop from {:.0} flies over {:?}", m.name, w[0].at, over.iter().map(|d| l.surfaces[*d].id).collect::<Vec<_>>());
         } }
     }); });
 }

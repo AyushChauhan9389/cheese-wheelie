@@ -4,7 +4,7 @@ use crate::{geo::Rng, level::*, physics::*};
 use std::sync::Arc;
 
 const DT: f64 = 1.0 / 120.0; const AHEAD: usize = 330; const REPLAN: usize = 24;
-const SPEEDS: [f64; 7] = [0.5, 1.4, 2.3, 3.1, 3.9, 4.8, FAST]; /* only with a boost: */ const FAST: f64 = 6.4;
+const SPEEDS: [f64; 8] = [0.0, 0.5, 1.4, 2.3, 3.1, 3.9, 4.8, FAST]; /* only with a boost: */ const FAST: f64 = 6.4;
 
 #[derive(Debug)]
 pub struct Report { pub time: f64, /// distance along the course where it ended, and how long the course is
@@ -24,7 +24,7 @@ impl Pilot {
         let beam = r.level.sweepers.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < q.length + 3.0) || r.level.stones.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < 5.0);
         if self.steps % if beam { REPLAN / 3 } else { REPLAN } == 0 {
             let hops: &[bool] = if beam { &[true, false] } else { &[false] };
-            let close = |x: f64, z: f64| (x - r.x).hypot(z - r.z) < 6.0; let sides: &[f64] = if r.level.gates.iter().any(|q| close(q.x, q.z)) || r.level.stones.iter().any(|q| close(q.x, q.z)) || r.level.presses.iter().any(|q| q.side != 0.0 && close(q.x, q.z)) || r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[-0.9, 0.9, 0.0] } else { &[0.0] }; // of equals the last one wins, which is to keep calm
+            let close = |x: f64, z: f64| (x - r.x).hypot(z - r.z) < 6.0; let sides: &[f64] = if r.level.surfaces.iter().any(|s| s.width < 2.0 && matches!(s.motion, Motion::Flip { .. }) && close(s.x, s.z)) { &[-1.96, 1.96, 0.0] } else if r.level.gates.iter().any(|q| close(q.x, q.z)) || r.level.stones.iter().any(|q| close(q.x, q.z)) || r.level.cannons.iter().any(|q| (q.x - r.x).hypot(q.z - r.z) < 9.0) || r.level.presses.iter().any(|q| q.side != 0.0 && close(q.x, q.z)) || r.level.rollers.iter().any(|q| (0..VOLLEY).filter_map(|k| q.track(r.t, k)).any(|b| (b[0] - r.x).hypot(b[1] - r.z) < 15.0)) { &[-0.9, 0.9, 0.0] } else { &[0.0] }; // of equals the last one wins, which is to keep calm
             (_, self.speed, self.hop, self.side) = sides.iter().flat_map(|&q| hops.iter().flat_map(move |&h| SPEEDS.map(|s| (s, h, q)))).filter(|q| q.0 < FAST || self.boost && (r.boosting || r.boost > 0.3)).map(|(s, h, q)| (self.outlook(r, s, h, q), s, h, q)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("there are speeds");
         }
         self.steps += 1; self.follow(r)
