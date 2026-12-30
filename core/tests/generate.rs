@@ -37,6 +37,9 @@ fn sound(c: &MapCode, l: Level) {
     for q in &l.rollers { let (s, k) = q.heading.sin_cos(); assert!(!q.lanes.is_empty(), "{c}: a gun with nowhere to shoot"); for [side, reach] in &q.lanes { assert!(*reach > 4.5, "{c}: a ball stops after {reach:.1}");
         for b in &l.bumpers { let (dx, dz) = (b.x - q.x, b.z - q.z); let (along, across) = (dx * s - dz * k, dx * k + dz * s); assert!(along < 0.0 || along > *reach || (across - side).abs() > BALL_R + BUMPER_R, "{c}: a ball rolls through a bumper") } } }
     for q in &l.cannons { let (s, k) = q.heading.sin_cos(); for b in l.posts.iter().filter(|p| p.barrel) { let (dx, dz) = (b.pos[0] - q.x, b.pos[2] - q.z); let (along, across) = (dx * s - dz * k, dx * k + dz * s); assert!(along < 0.0 || along > q.reach || across.abs() > BLOB_R + b.r, "{c}: cheese flies through a barrel, {:.2} from its middle", across.abs()) } }
+    // between two swings every log leaves time to dash past it from a standstill, and between two logs there is room to stand and wait
+    for q in &l.pendulums { let clear = BOB_HALF_THICK + WHEEL_R * 0.8; let shut = 2.0 * ((BOB_R + 0.17) / (q.length * q.amp.sin())).asin() / (2.0 * std::f64::consts::PI) * q.period; let free = q.period / 2.0 - shut; assert!(free > 0.9, "{c}: only {free:.2} s to get past a log");
+        for o in &l.pendulums { let apart = (o.x - q.x).hypot(o.z - q.z); assert!(apart < 0.1 || apart > 2.0 * clear + 1.2, "{c}: no room to wait between two logs, {apart:.1} apart") } }
     // nobody is swept off a checkpoint
     for p in &l.checkpoints { for q in &l.sweepers { assert!((p.x - q.x).hypot(p.z - q.z) > q.length + 0.8, "{c}: a beam reaches a checkpoint") } }
     // a row of barrels has exactly one way through, and none along the edges
