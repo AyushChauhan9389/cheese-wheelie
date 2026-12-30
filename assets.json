@@ -115,6 +115,161 @@
   "size": 509200
  },
  {
+  "path": "skins/classic_card.webp",
+  "sha256": "20a1e5f52c49c870357e7dbd6bbf93ec1b233748a6d3db709f608a1b5648337b",
+  "size": 27084
+ },
+ {
+  "path": "skins/donut.gltf.json",
+  "sha256": "8cc2eed916b7c4d646f328a1d6be87da90e139ccdae2d4ab08f872a010e51117",
+  "size": 4523921
+ },
+ {
+  "path": "skins/donut_albedo.webp",
+  "sha256": "84f73b51536e7037d6b0c4b6ffb69589a7277c6ce55f4c0ffaa6f0bf6cd61c9b",
+  "size": 123544
+ },
+ {
+  "path": "skins/donut_card.webp",
+  "sha256": "a466e79a79e3a74d896f1082c036a364f764e798b4d4cb505c0c36c241f18290",
+  "size": 28168
+ },
+ {
+  "path": "skins/donut_normal.webp",
+  "sha256": "eb8a7ef79938f5b85b17be7dfc1a1a89ba4ee26583b511afb6f1e1aa3c8dae95",
+  "size": 291092
+ },
+ {
+  "path": "skins/donut_orm.webp",
+  "sha256": "267e10a3b02ef3d9dc9ac7e59b98096905bfc0762de7476da8f1d971f9d86418",
+  "size": 165664
+ },
+ {
+  "path": "skins/emmental.gltf.json",
+  "sha256": "87334cf022821a3edd75b3c167ceeaa489df2020377afb82e95807c063180142",
+  "size": 2777683
+ },
+ {
+  "path": "skins/emmental_albedo.webp",
+  "sha256": "c1b40505d5908424734d85b1361a2c20e91b77c03fd63199e78584b20dd13eb4",
+  "size": 257678
+ },
+ {
+  "path": "skins/emmental_card.webp",
+  "sha256": "13b4edf839a5c58a851e1b45a2b9f478b20268886d08ce3b59f0dca402d793e7",
+  "size": 23532
+ },
+ {
+  "path": "skins/emmental_normal.webp",
+  "sha256": "d3241ef1418ee666aa08374f4035aa69e8a21330c94939df1630b604c760cbcd",
+  "size": 434548
+ },
+ {
+  "path": "skins/emmental_orm.webp",
+  "sha256": "4ea7612ef01c0da5a33aa5de92d66994adfd8bd9829f08e1e15b1cd4c0b6f760",
+  "size": 89202
+ },
+ {
+  "path": "skins/gruyere.gltf.json",
+  "sha256": "6e9c539cbd060e77f78f38b7e721107d3821a04a6098032c99f7cb328be21f02",
+  "size": 2777681
+ },
+ {
+  "path": "skins/gruyere_albedo.webp",
+  "sha256": "abdbda691be8a52ecc5476b1f695e766d77f49fd35e6d7d88a49d191c7443059",
+  "size": 581954
+ },
+ {
+  "path": "skins/gruyere_card.webp",
+  "sha256": "40abae871d82dd39e0c1232f85b8d32cb1dae5887f4d21be97e736499353054e",
+  "size": 24666
+ },
+ {
+  "path": "skins/gruyere_normal.webp",
+  "sha256": "6d61853a2f19a4b1fcfded8271b0f1d76777f6b6cc03eca97902fc292588355d",
+  "size": 1021326
+ },
+ {
+  "path": "skins/gruyere_orm.webp",
+  "sha256": "9b3ab5f7fcecd2aab0bfb963ca0e12e79aa3bf3e293686079b6d798800685cb8",
+  "size": 111362
+ },
+ {
+  "path": "skins/machine.gltf.json",
+  "sha256": "d2a1c32cd2c842fbbc6ff3c2ef96fa4693924b08879239ae5f8dd7f69c9afab1",
+  "size": 4536302
+ },
+ {
+  "path": "skins/machine_albedo.webp",
+  "sha256": "1f1dceaf921d37e0436bf1b6ab7460fed77606c8a63f7e8893222216045c3620",
+  "size": 92512
+ },
+ {
+  "path": "skins/machine_card.webp",
+  "sha256": "78afebfc779a0a8b14548b6762ed297194a5bf0604c583d55bc61fa7e303c0d7",
+  "size": 35252
+ },
+ {
+  "path": "skins/machine_normal.webp",
+  "sha256": "679b7606c34d63743825fdff0117a707cf67d5f68f450f675924561ef9636e40",
+  "size": 102558
+ },
+ {
+  "path": "skins/machine_orm.webp",
+  "sha256": "6118ba79885d1ac1d2e7f37b6a6b9a49bf5897ac72735f2d371962aeebd282cc",
+  "size": 72102
+ },
+ {
+  "path": "skins/pizza.gltf.json",
+  "sha256": "87cf712c7e7307b781ea86ccc97bf47860e1c2cf34e5df75d92668b58abb562e",
+  "size": 3710974
+ },
+ {
+  "path": "skins/pizza_albedo.webp",
+  "sha256": "4feb64c50d3f777a1218270f61940d0112d0f3c1d2e153550f7d75b1779bb682",
+  "size": 199124
+ },
+ {
+  "path": "skins/pizza_card.webp",
+  "sha256": "1dd59e5acb24191367a5d14db1f3a98d748148153ffb1a2e4b04920055dc14ac",
+  "size": 25194
+ },
+ {
+  "path": "skins/pizza_normal.webp",
+  "sha256": "bef3838b52e3b456b815c1be53e64e3cf0eee0a54c5c6a0eb2e8826f17cffccc",
+  "size": 369860
+ },
+ {
+  "path": "skins/pizza_orm.webp",
+  "sha256": "e42075a2332fddf96b32d6ce501ec8ff5d3bd68c8ad4d172f4ab958f36ea62ac",
+  "size": 144590
+ },
+ {
+  "path": "skins/wax.gltf.json",
+  "sha256": "8c7d499d5963193a487a8277264bbd203f744a1ade9d7e838401718a224ea274",
+  "size": 2777673
+ },
+ {
+  "path": "skins/wax_albedo.webp",
+  "sha256": "cbbedcf84ca63e5ebdb6eabbf71fd8fca5824bfd676e6086699258e8ff1161eb",
+  "size": 332692
+ },
+ {
+  "path": "skins/wax_card.webp",
+  "sha256": "fc8556136f19898196464e4d13f903b8867a24e2440832c35574a722a27dd362",
+  "size": 21380
+ },
+ {
+  "path": "skins/wax_normal.webp",
+  "sha256": "5010fc6a5a65009095b12b8780f5939f62ccfb443e83bea79a65d8a461020684",
+  "size": 743614
+ },
+ {
+  "path": "skins/wax_orm.webp",
+  "sha256": "c113202f40b86ac5c6219b454905d2c05e6aeebfc924d525c09b5dec739f4d9f",
+  "size": 118480
+ },
+ {
   "path": "world/cheq_n.jpg",
   "sha256": "9615c3482233ddfb40662453547417472432c79db13b33652fe24daf826c8d01",
   "size": 312263

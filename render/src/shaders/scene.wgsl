@@ -146,6 +146,14 @@ fn soft_noise(p: vec2f) -> f32 { return textureSampleBias(tc, samp, p, 3.5).r - 
     let L = normalize((g.view * vec4f(g.sun_dir.xyz, 0.0)).xyz); let thru = pow(saturate(dot(normalize(-v.view), -normalize(L + s.n * 0.35))), 3.0) * 1.6 + 0.16; s.extra = thru * a * vec3f(1.0, 0.78, 0.42) * o.b * 0.35 * g.sun_col.rgb * s.sun * g.flags.y;
     return vec4f(fog(shade(s, v.view), v.world), 1.0);
 }
+@fragment fn fs_treat(v: V) -> @location(0) vec4f { // wheels to eat: occlusion, roughness and glow in one picture; whatever is smooth has a clear coat
+    let o = textureSample(tb, samp, v.uv); let a = textureSample(ta, samp, v.uv).rgb; let ng = normalize(v.n); let n = bump(v, textureSample(tc, samp, v.uv).xyz * 2.0 - 1.0); let coat = 1.0 - sstep(0.18, 0.42, o.g); var s = surface(a, rough_aa(mix(o.g, 0.42, coat), ng), o.r, n); s.sun = shadow(v.world + to_world(ng) * 0.012, to_world(n), v.clip.xy);
+    let L = normalize((g.view * vec4f(g.sun_dir.xyz, 0.0)).xyz); let thru = pow(saturate(dot(normalize(-v.view), -normalize(L + n * 0.35))), 3.0) * 1.3 + 0.20 * saturate(dot(n, L) * 0.5 + 0.5); s.emit = a * a * o.b * o.r * 0.10; s.extra = thru * a * sqrt(a) * o.b * 0.40 * g.sun_col.rgb * mix(0.35, 1.0, s.sun) * o.r; var c = shade(s, v.view);
+    if (coat > 0.01) { var k = surface(vec3f(0.0), rough_aa(0.10, ng), o.r, normalize(mix(n, ng, 0.35))); k.sun = s.sun; c += min(shade(k, v.view), vec3f(2.0)) * coat * 0.55; } return vec4f(fog(c, v.world), 1.0);
+}
+@fragment fn fs_wheel(v: V) -> @location(0) vec4f { // wheels of metal: occlusion, roughness and metal in one picture
+    let o = textureSample(tb, samp, v.uv); var s = surface(textureSample(ta, samp, v.uv).rgb, rough_aa(o.g, normalize(v.n)), o.r, bump(v, textureSample(tc, samp, v.uv).xyz * 2.0 - 1.0)); s.metal = o.b; return lit(s, v);
+}
 @fragment fn fs_timber(v: V) -> @location(0) vec4f { // aux = wear, paint
     let c = textureSample(ta, samp, v.uv).rgb; let n = textureSample(tb, samp, v.uv); let blot = textureSample(tc, samp, (v.local.xz + v.local.y * 0.7) * 0.55).g; let lum = (c.g - 0.25) * 0.9; let paint = v.aux.y * sstep(0.20, 0.30, blot + lum * 0.45 - v.aux.x * 0.16 + 0.06); let t = unpack(n.xy, 1.0);
     return lit(surface(mix(c * v.tint.rgb, vec3f(0.80, 0.785, 0.74) * (lum * 0.35 + 0.86) * (blot * 0.22 + 0.86), paint), rough_aa(clamp(mix(n.b * 0.9 + 0.06, blot * 0.2 + 0.42, paint), 0.2, 1.0), normalize(v.n)), v.tint.a, bump(v, vec3f(t.xy * mix(1.0, 0.45, paint), t.z))), v);

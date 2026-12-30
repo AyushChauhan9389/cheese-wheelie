@@ -14,6 +14,7 @@ cheese-render = { path = "render" }
 cheese-ui = { path = "ui" }
 cpal = "0.17"
 glam = "0.33"
+image = { version = "0.25", default-features = false }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
 

@@ -1867,6 +1867,7 @@ dependencies = [
  "cheese-ui",
  "cpal",
  "glam 0.33.12",
+ "image",
  "rapier3d",
  "serde",
  "serde_json",

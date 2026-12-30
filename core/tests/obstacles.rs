@@ -20,6 +20,15 @@ fn go(l: Level, secs: f64, throttle: f64) -> (Ride, Vec<Event>) {
 }
 #[test] fn a_lantern_post_is_solid_too() { let mut l = deck(Motion::Still); l.solid_posts = true; l.posts.push(Pole { pos: [0.0, 0.875, -8.0], r: 0.102, h: 1.75, barrel: false }); assert_eq!(go(l, 6.0, 1.0).0.crash, Some(Crash::Bonk)) }
 #[test] fn a_belt_carries_the_wheel() { let (r, _) = go(deck(Motion::Belt { speed: 2.0 }), 2.0, 0.0); assert!(r.z < -1.5, "only got to {}", r.z); let (still, _) = go(deck(Motion::Still), 2.0, 0.0); assert!(still.z.abs() < 0.2) }
+/// Rides over a belt between two plain decks, hopping at some places, and returns the speed at the end.
+fn over_a_belt(speed: f64, hops: &[f64], old_belts: bool) -> f64 {
+    let mut l = deck(Motion::Still); l.old_belts = old_belts; let piece = |z: f64, length: f64, motion: Motion| Surface { z, motion, kind: Kind::Box { length, heading: 0.0, top: 0.0 }, ..deck(Motion::Still).surfaces[0] }; l.surfaces = vec![piece(-5.0, 14.0, Motion::Still), piece(-16.0, 8.0, Motion::Belt { speed }), piece(-40.0, 40.0, Motion::Still)];
+    let mut r = Ride::new(Arc::new(l)); let mut left = hops.to_vec(); for _ in 0..3000 { let jump = left.first().is_some_and(|z| r.z < *z); if jump { left.remove(0); } let lean = (-9.0 * r.lean - 1.3 * r.lean_rate - 2.0 * r.heading).clamp(-1.0, 1.0); r.step(1.0 / 120.0, Input { lean, throttle: 0.7, jump }); r.events.clear(); if r.z < -21.0 && r.grounded { break } } assert!(r.crash.is_none() && r.z < -20.0, "{:?} at {}", r.crash, r.z); r.wx.hypot(r.wz)
+}
+#[test] fn no_speed_is_won_from_a_belt_that_runs_backwards() {
+    let plain = over_a_belt(0.0, &[], false); for hops in [&[][..], &[-10.8], &[-10.8, -15.0], &[-15.0], &[-19.0]] { let v = over_a_belt(-2.5, hops, false); assert!(v < plain + 0.05, "hops at {hops:?}: {v:.2} after the belt, {plain:.2} without") }
+    assert!(over_a_belt(-2.5, &[-10.8], true) > over_a_belt(-2.5, &[-10.8], false) + 0.2, "legacy maps keep their belts");
+}
 #[test] fn a_sliding_deck_takes_the_wheel_along() { let (r, _) = go(deck(Motion::Slide { dir: [1.0, 0.0], amp: 2.0, period: 4.0, phase: 0.0 }), 1.0, 0.0); assert!((r.x - 2.0).abs() < 0.4, "at {}", r.x) }
 #[test] fn a_pad_throws_the_wheel() { let (_, all) = go(deck(Motion::Bounce { up: BOUNCE }), 0.5, 0.0); assert!(all.iter().any(|e| matches!(e, Event::Bounce))); let (r, _) = go(deck(Motion::Bounce { up: BOUNCE }), 0.6, 0.0); assert!(r.y > 2.0, "only {} high", r.y) }
 #[test] fn crumbling_boards_drop_the_wheel() { let (r, all) = go(deck(Motion::Crumble { hold: 1.0 }), 0.9, 0.0); assert!(r.grounded && all.iter().any(|e| matches!(e, Event::Crack))); let (r, _) = go(deck(Motion::Crumble { hold: 1.0 }), 2.5, 0.0); assert_eq!(r.crash, Some(Crash::Fall)) }

@@ -205,7 +205,8 @@ pub struct Spot { pub x: f64, pub y: f64, pub z: f64, pub heading: f64 }
 pub struct Level { pub surfaces: Vec<Surface>, pub turntables: Vec<Turntable>, pub pendulums: Vec<Pendulum>, pub sweepers: Vec<Sweeper>, pub fans: Vec<Fan>, pub traps: Vec<Trap>, pub presses: Vec<Press>, pub gates: Vec<Gate>, pub plan: Plan, pub bumpers: Vec<Bumper>, pub blocks: Vec<Block>, /// solid things that are drawn as part of something else: ropes (as side walls), fans and gun platforms
     pub solids: Vec<Block>, pub rollers: Vec<Roller>, pub cannons: Vec<Cannon>, pub puddles: Vec<Puddle>, pub balloons: Vec<Balloon>, pub look: Look, pub checkpoints: Vec<Spot>, pub finish: Spot, /// Everything upright that the wheel can hit: railing and lantern posts, worked out from the surfaces, then barrels.
     pub posts: Vec<Pole>, /// the original course lets the wheel through railing posts, and its rides depend on it
-    pub solid_posts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
+    pub solid_posts: bool, /// legacy maps: getting on or off a belt changes the speed by only part of the belt's, which their times depend on
+    #[serde(skip)] pub old_belts: bool, /// The middle of the way from start to finish, about every half unit; none over gaps.
     pub route: Vec<Step> }
 /// `half`: room needed to each side. `at`: distance from the start.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

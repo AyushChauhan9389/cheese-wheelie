@@ -24,5 +24,8 @@ Maps and accounts come from the server, pictures and models from a bucket. After
 
 The bucket must allow public reading. Its address goes into `ASSETS_URL` on the server, and the server's address into this repository's variable `CHEESE_SERVER`.
 
+## Skins
+`python tools/skins.py <folder of pictures>` makes the wheels in `assets/skins` (needs numpy, pillow and scipy; `DRAFT=2` is quicker). Then, in `render/`, `cargo run --example wheels -- <folder> cards` takes the pictures for their cards. The list is `WHEELS` in `render/src/lib.rs`.
+
 ## Releasing
 Raise `version` in `Cargo.toml` and push to `main`. When every test has passed, GitHub publishes the installer as a release with that version. Installed games then offer it on their title screen. Pushes that leave the version alone are only tested.

@@ -137,7 +137,21 @@ struct Targets { w: u32, h: u32, msaa: TextureView, depth: TextureView, color: T
 struct Dof { near: TextureView, far: TextureView, soft: [TextureView; 2], half: TextureView, blur: TextureView, fills: [TextureView; 2], out: TextureView, coc: Draw, soften: [Draw; 2], shrink: Draw, blurs: [Draw; 2], fill: Draw, mix: Draw }
 struct Bloom { bright: TextureView, h: Vec<TextureView>, v: Vec<TextureView>, out: TextureView, pick: Draw, blurs: Vec<[Draw; 2]>, adds: Vec<Draw> }
 
-pub struct Renderer { tier: Tier, s: Settings, post: Post, level: Arc<Level>, parts: Vec<Part>, looks: Looks, shades: Shades, /// how many meshes belong to every course
+/// The wheels to choose from: folder name, and what players see. The first is the original one.
+pub const WHEELS: [(&str, &str); 7] = [("classic", "Classic"), ("emmental", "Swiss"), ("gruyere", "Gruyere"), ("wax", "Red Wax"), ("donut", "Donut"), ("pizza", "Pizza"), ("machine", "Brass Gears")];
+/// A wheel's shape and pictures, decoded but not on the graphics card yet.
+pub struct Wheel { shape: Verts, pictures: [image::RgbaImage; 3], look: Look }
+impl Wheel {
+    /// The picture on a wheel's card.
+    pub fn card(assets: &Path, i: usize) -> image::RgbaImage { let n = format!("skins/{}_card.webp", WHEELS[i].0); decode(&read(&assets.join(&n)), &n) }
+    pub fn load(assets: &Path, i: usize) -> Self {
+        let name = WHEELS[i].0; let at = if i == 0 { "props/wheel".into() } else { format!("skins/{name}") }; let get = |end: &str| { let n = format!("{at}{end}"); (read(&assets.join(&n)), n) };
+        let pictures = std::thread::scope(|t| ["_albedo.webp", "_orm.webp", "_normal.webp"].map(|e| t.spawn(move || { let (b, n) = get(e); decode(&b, &n) })).map(|h| h.join().expect("image decoding"))); Wheel { shape: model_mesh(&Model::parse(&get(".gltf.json").0), 0, 1.0), pictures, look: look(match name { "classic" => "fs_cheese", "machine" => "fs_wheel", _ => "fs_treat" }) }
+    }
+}
+/// Where the wheel is kept among the meshes, materials and parts, and what a new one needs.
+struct Hub { mesh: usize, material: usize, part: usize, layout: BindGroupLayout, sampler: Sampler }
+pub struct Renderer { hub: Hub, tier: Tier, s: Settings, post: Post, level: Arc<Level>, parts: Vec<Part>, looks: Looks, shades: Shades, /// how many meshes belong to every course
     shared: usize, meshes: Vec<Mesh>, items: Vec<Item>, nodes: Vec<Node>, materials: Vec<BindGroup>, globals: Buffer, objects: Buffer, bones: Buffer, scene_group: BindGroup, shadow_group: BindGroup, shadow: TextureView, cloud: TextureView, cloud_pipe: RenderPipeline, cloud_group: BindGroup, sky_pipe: RenderPipeline, pipes: PostPipes, t: Option<Targets>, linear_out: bool, pub profiler: Option<Profiler>, drawn: Option<(u32, u32)> }
 struct PostPipes { coc: RenderPipeline, soften: RenderPipeline, copy: RenderPipeline, blur: RenderPipeline, fill: RenderPipeline, mix: RenderPipeline, bright: RenderPipeline, bloom: [RenderPipeline; 5], add: RenderPipeline, grade: RenderPipeline }
 
@@ -226,7 +240,7 @@ impl Renderer {
         let lan = Model::parse(&read(&assets.join("world/lantern.gltf.json"))); let lt = |b: &Builder, i, srgb| b.image(&decode(lan.texture(i), "world/lantern.gltf.json"), srgb); let (lc, ln, lo) = (lt(&b, 1, true), lt(&b, 0, false), lt(&b, 2, false)); let lm = b.material(&[&lc, &ln, &lo], &ps);
         let m = b.mesh(model_mesh(&lan, 0, 1.0)); b.part(m, lm, Look { two_sided: true, ..look("fs_deck_lantern") }, Where::Lanterns); let deck_glass = b.mesh(model_mesh(&lan, 1, 1.0));
         // --- the cheese
-        let [w_c, w_o, w_n] = [("props/wheel_albedo.webp", true), ("props/wheel_orm.webp", false), ("props/wheel_normal.webp", false)].map(|(n, srgb)| b.image(img(n), srgb)); let cheese = b.material(&[&w_c, &w_o, &w_n], &cs); let m = b.mesh(model_mesh(&Model::parse(&read(&assets.join("props/wheel.gltf.json"))), 0, 1.0)); b.item(m, cheese, look("fs_cheese"), &[Node::Wheel]);
+        let [w_c, w_o, w_n] = [("props/wheel_albedo.webp", true), ("props/wheel_orm.webp", false), ("props/wheel_normal.webp", false)].map(|(n, srgb)| b.image(img(n), srgb)); let cheese = b.material(&[&w_c, &w_o, &w_n], &cs); let m = b.mesh(model_mesh(&Model::parse(&read(&assets.join("props/wheel.gltf.json"))), 0, 1.0)); let own = b.material(&[&w_c, &w_o, &w_n], &cs); let wheel = (m, own, b.parts.len()); b.item(m, own, look("fs_cheese"), &[Node::Wheel]); // crumbs stay cheese whatever the wheel
         progress(0.55); // --- the mouse
         let [k_c, k_a, k_n] = [("mouse/skin_albedo.webp", true), ("mouse/skin_art.webp", false), ("mouse/skin_normal.webp", false)].map(|(n, srgb)| b.image(img(n), srgb)); let skin_mat = b.material(&[&k_c, &k_a, &k_n], &cs);
         let skin_verts = |prim: usize, extra: &dyn Fn(usize, [f32; 3]) -> [f32; 2]| { let p = skin_model.primitive(0, prim); let (pos, nor, uv, j, w) = (p.f32s("POSITION"), p.f32s("NORMAL"), p.f32s("TEXCOORD_0"), p.attr("JOINTS_0"), p.f32s("WEIGHTS_0"));
@@ -251,7 +265,7 @@ impl Renderer {
         let m = b.mesh(crumb()); b.item(m, cheese, look("fs_crumb"), &[Node::World; CRUMBS]); let clear = |fs, blend| Look { blend, shadow: false, ..look(fs) };
         b.part(deck_glass, lm, clear("fs_deck_glass", Blend::Alpha), Where::Lanterns); b.part(gate_glass, gm, clear("fs_gate_glass", Blend::Alpha), both(Mat4::from_scale(Vec3::splat(k))));
         let quad = plain(&[[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]], &[[0.0, 0.0, 1.0]; 4], &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], &[]); let m = b.mesh((quad, vec![0, 1, 2, 0, 2, 3])); b.item(m, gm, clear("fs_dust", Blend::Alpha), &[Node::World; DUST]); let m = b.mesh(cube()); b.item(m, gm, clear("fs_spark", Blend::Add), &[Node::World; SPARKS]);
-        let Builder { meshes, parts, materials, .. } = b;
+        let Builder { meshes, parts, materials, mat_layout, .. } = b; let hub = Hub { mesh: wheel.0, material: wheel.1, part: wheel.2, layout: mat_layout, sampler: sampler(d, rep, rep, 8) };
         progress(0.85); // --- sky, light and shadow
         let sky_img = img("world/sky.webp"); let env = sky::environment(d, q, &post, sky_img); let shown = if s.sky_w > 0 { image::imageops::resize(sky_img, s.sky_w, s.sky_w / 8, image::imageops::FilterType::Triangle) } else { sky_img.clone() }; let sky_tex = upload(d, q, [shown.width(), shown.height(), 1], TextureFormat::Rgba8Unorm, &shown); let lut = upload(d, q, [16, 16, 1], TextureFormat::Rg16Float, &sky::halves(&sky::dfg()));
         let shadow = view(&target(d, Desc { w: s.shadow, h: s.shadow, layers: 1, mips: 1, samples: 1, format: DEPTH })); let cloud = color(d, s.cloud.0, s.cloud.1, HDR);
@@ -264,8 +278,14 @@ impl Renderer {
         let cloud_pipe = full("clouds", &module("clouds", include_str!("shaders/clouds.wgsl")), &pipeline_layout(d, &[&base, &cl]), "vs", "fs", &[("STEPS", s.cloud.2), ("GROW", s.cloud.3)], None, 1);
         let sky_pipe = full("sky", &looks.module, &looks.layout, "vs_sky", "fs_sky", &[], Some(DepthStencilState { format: DEPTH, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }), SAMPLES);
         let r16 = TextureFormat::R16Float; let pp = |e: &str, f: &[TextureFormat], add| post.pipeline(d, e, f, add); let pipes = PostPipes { coc: pp("dof_coc", &[r16, r16], false), soften: pp("dof_soften", &[r16], false), copy: pp("copy", &[r16], false), blur: pp("dof_blur", &[HDR], false), fill: pp("dof_fill", &[HDR], false), mix: pp("dof_mix", &[HDR], false), bright: pp("bloom_bright", &[HDR], false), bloom: std::array::from_fn(|i| pp(&format!("bloom_blur{i}"), &[HDR], false)), add: pp("bloom_add", &[HDR], true), grade: pp("grade", &[out], false) };
-        let shared = meshes.len(); let mut r = Renderer { tier, s, post, level: level.clone(), parts, looks, shades, shared, meshes, items: vec![], nodes: vec![], materials, globals, objects, bones, scene_group, shadow_group, shadow, cloud, cloud_pipe, cloud_group, sky_pipe, pipes, t: None, linear_out: out.is_srgb(), profiler: None, drawn: None };
+        let shared = meshes.len(); let mut r = Renderer { hub, tier, s, post, level: level.clone(), parts, looks, shades, shared, meshes, items: vec![], nodes: vec![], materials, globals, objects, bones, scene_group, shadow_group, shadow, cloud, cloud_pipe, cloud_group, sky_pipe, pipes, t: None, linear_out: out.is_srgb(), profiler: None, drawn: None };
         r.set_course(d, Course::new(level)); r
+    }
+    /// Puts another wheel under the mouse.
+    pub fn set_wheel(&mut self, d: &Device, q: &Queue, w: Wheel) {
+        let [c, o, n] = &w.pictures; let views = [(c, true), (o, false), (n, false)].map(|(i, srgb)| image(d, q, &self.post, i, srgb)); let h = &self.hub; let t = |i: usize| BindingResource::TextureView(&views[i]);
+        self.materials[h.material] = group(d, &h.layout, &[t(0), t(1), t(2), BindingResource::Sampler(&h.sampler)]); self.meshes[h.mesh] = mesh(d, &w.shape.0, &w.shape.1); if let Part::One(_, _, l, _) = &mut self.parts[h.part] { *l = w.look }
+        let (pipe, shadow) = self.looks.get(d, w.look); for i in self.items.iter_mut().filter(|i| i.mesh == h.mesh) { (i.pipe, i.shadow) = (pipe.clone(), shadow.clone()) } self.drawn = None;
     }
     /// Swaps the decks and props; everything else stays loaded.
     pub fn set_course(&mut self, d: &Device, c: Course) {

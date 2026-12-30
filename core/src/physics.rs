@@ -94,13 +94,14 @@ pub struct Ride {
     pub grounded: bool, pub air_t: f64, jump_t: f64, pub surface: Mat, surf_v: [f64; 2], omega: f64,
     slope: f64, pub steer: f64, pub done: bool, pub crash: Option<Crash>, pub last_top: f64, /// when each deck was first ridden on, infinite for never
     pub touched: Vec<f64>, /// when each mousetrap was last set off, infinite for never
-    pub sprung: Vec<f64>, slipping: bool, sticky: bool,
+    pub sprung: Vec<f64>, slipping: bool, sticky: bool, /// the ground touched last was a belt, which is left at the true speed
+    belt: bool,
 }
 struct Profile { foot: f64, hit: Option<Ground>, wall: bool }
 
 impl Ride {
     pub fn new(level: Arc<Level>) -> Self {
-        let mut r = Ride { touched: vec![f64::INFINITY; level.surfaces.len()], sprung: vec![f64::INFINITY; level.traps.len()], slipping: false, sticky: false, level, t: 0.0, events: vec![], seed: 7, x: 0.0, y: 0.0, z: 0.0, heading: 0.0, v: 0.0, vy: 0.0, lean: 0.0, lean_rate: 0.0, roll: 0.0, wx: 0.0, wz: 0.0,
+        let mut r = Ride { touched: vec![f64::INFINITY; level.surfaces.len()], sprung: vec![f64::INFINITY; level.traps.len()], slipping: false, sticky: false, belt: false, level, t: 0.0, events: vec![], seed: 7, x: 0.0, y: 0.0, z: 0.0, heading: 0.0, v: 0.0, vy: 0.0, lean: 0.0, lean_rate: 0.0, roll: 0.0, wx: 0.0, wz: 0.0,
             grounded: true, air_t: 0.0, jump_t: -1.0, surface: Mat::Wood, surf_v: [0.0; 2], omega: 0.0, slope: 0.0, steer: 0.0, done: false, crash: None, last_top: 0.0 };
         r.reset(r.level.checkpoints[0]); r
     }
@@ -109,7 +110,7 @@ impl Ride {
         self.x = cp.x; self.y = cp.y; self.z = cp.z; self.heading = cp.heading;
         self.v = 0.0; self.vy = 0.0; self.lean = 0.0; self.lean_rate = 0.0; self.roll = 0.0; self.wx = 0.0; self.wz = 0.0;
         self.grounded = true; self.air_t = 0.0; self.jump_t = -1.0; self.surface = Mat::Wood; self.surf_v = [0.0; 2]; self.omega = 0.0;
-        self.slope = 0.0; self.steer = 0.0; self.done = false; self.crash = None; self.last_top = cp.y; self.touched.fill(f64::INFINITY); self.sprung.fill(f64::INFINITY); self.slipping = false; self.sticky = false;
+        self.slope = 0.0; self.steer = 0.0; self.done = false; self.crash = None; self.last_top = cp.y; self.touched.fill(f64::INFINITY); self.sprung.fill(f64::INFINITY); self.slipping = false; self.sticky = false; self.belt = false;
     }
     pub fn panic(&self) -> f64 { (((self.lean + self.lean_rate * 0.18).abs() - 0.3) / (LIMIT - 0.3)).clamp(0.0, 1.0) }
     fn rand(&mut self) -> f64 { self.seed = (self.seed * 16807) % 2147483647; self.seed as f64 / 2147483647.0 - 0.5 }
@@ -165,9 +166,9 @@ impl Ride {
                 let (sx, sz) = o.speed(self.x, self.z);
                 if let m @ (Motion::Crumble { .. } | Motion::Drift { .. }) = deck(o) && self.touched[o.id as usize - 1] == f64::INFINITY { self.touched[o.id as usize - 1] = t; if let Motion::Crumble { .. } = m { self.events.push(Event::Crack) } }
                 if let Motion::Slip { grip: g, .. } = deck(o) { grip = Some(g) }
-                let (dvx, dvz) = (self.surf_v[0] - sx, self.surf_v[1] - sz);
+                let (dvx, dvz) = (self.surf_v[0] - sx, self.surf_v[1] - sz); let belt = !level.old_belts && matches!(deck(o), Motion::Belt { .. }); let share = if self.belt { 1.0 } else { 0.6 }; self.belt = belt;
                 if was && (dvx != 0.0 || dvz != 0.0) {
-                    self.v += (dvx * fx + dvz * fz) * 0.6; let side = dvx * rx + dvz * rz;
+                    self.v += (dvx * fx + dvz * fz) * share; let side = dvx * rx + dvz * rz;
                     if side.abs() > 0.12 { self.lean_rate += (side * 0.5).clamp(-0.9, 0.9) }
                 }
                 self.surf_v = [sx, sz]; self.last_top = o.y; self.air_t = 0.0;
@@ -205,6 +206,7 @@ impl Ride {
             self.roll += self.v / R * dt;
             if self.lean.abs() > LIMIT { return self.fail(Crash::Topple) }
         } else {
+            if self.belt { self.belt = false; self.v = self.wx * fx + self.wz * fz } // in the air there is no belt to be fast on
             self.lean_rate += (self.steer * AIR_CONTROL - AIR_DAMP * self.lean_rate - self.lean * 3.0) * dt; self.heading += self.steer * 0.35 * dt;
             self.roll += self.v / R * dt; self.v += th * 0.8 * dt;
             let k = 1.4 * dt; self.wx += (fx * self.v - self.wx) * k; self.wz += (fz * self.v - self.wz) * k;

@@ -3,6 +3,8 @@ use crate::physics::Ride; use glam::DVec3;
 #[derive(Clone, Copy, Debug)]
 pub struct Shot { pub az: f64, pub dist: f64, pub h: f64, pub look: f64, pub ahead: f64, pub fov: f64, pub side: f64, pub focus: f64 } // az: 0 = behind the mouse, PI = in front
 pub const TITLE: Shot = Shot { az: 2.42, dist: 2.25, h: 1.32, look: 1.42, ahead: 0.0, fov: 34.0, side: -0.62, focus: 1.0 };
+/// Close to the wheel, which stands to the right of the cards on the skins page.
+pub const WHEEL: Shot = Shot { az: 2.05, dist: 2.35, h: 0.92, look: 0.62, ahead: 0.0, fov: 34.0, side: -0.66, focus: 1.0 };
 pub const CHASE: Shot = Shot { az: 0.0, dist: 2.9, h: 1.86, look: 0.98, ahead: 1.3, fov: 49.0, side: 0.0, focus: 0.0 };
 pub const WIN: Shot = Shot { az: 2.55, dist: 2.5, h: 1.35, look: 1.35, ahead: 0.0, fov: 36.0, side: -0.5, focus: 1.0 };
 fn damp(a: f64, b: f64, k: f64, dt: f64) -> f64 { a + (b - a) * (1.0 - (-k * dt).exp()) }

@@ -67,7 +67,8 @@ fn own_official() -> (Vec<Stock>, Vec<Arc<Level>>) { STOCK.iter().map(|m| (Stock
 /// Gets whatever this computer does not have yet, trying until it works. Tells how far it is and what it is doing.
 pub fn prepare(tell: &(dyn Fn(f64, &str) + Sync)) {
     let get = || -> Result<(), String> {
-        if OFFICIAL.get().is_none() { let tell = || tell(0.02, "Fetching the maps"); let (mut m, mut l) = official_of(VERSION, &tell).unwrap_or_else(own_official); let (m5, l5) = official_of(LEGACY_VERSION, &tell).unwrap_or_else(only_classic); m.extend(m5); l.extend(l5); let _ = OFFICIAL.set((m, l)); }
+        if OFFICIAL.get().is_none() { let tell = || tell(0.02, "Fetching the maps"); let (mut m, mut l) = official_of(VERSION, &tell).unwrap_or_else(own_official); let (m5, l5) = official_of(LEGACY_VERSION, &tell).unwrap_or_else(only_classic); m.extend(m5); l.extend(l5.into_iter().map(|l| match Arc::try_unwrap(l) { Ok(l) => Arc::new(Level { old_belts: true, ..l }), Err(shared) => shared })); // Classic, which is shared, has no belts
+            let _ = OFFICIAL.set((m, l)); }
         let _ = ASSETS.set(get_assets(&|k| tell(0.02 + 0.08 * k, &format!("Downloading the game's files, {:.0}%", k * 100.0)))?); Ok(())
     };
     while let Err(e) = get() { eprintln!("{e}"); tell(0.02, &format!("{e}. Trying again...")); std::thread::sleep(Duration::from_secs(4)) }

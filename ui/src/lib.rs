@@ -69,6 +69,13 @@ impl View {
     pub fn news(self) -> Rect { let w = if self.big() { 340.0 } else { 280.0 }; let g = self.gear(); Rect { x: g.x - w - 16.0, w, ..g } }
     /// The profile: the player's name, above the name of the game.
     pub fn person(self) -> Rect { let (w, h) = if self.big() { (320.0, 66.0) } else if self.title_top() < 100.0 { (224.0, 46.0) } else { (270.0, 58.0) }; Rect { x: self.left(), y: if h < 50.0 { 12.0 } else { 16.0 }, w, h } }
+    /// The skins button, beside the account.
+    pub fn wheel(self) -> Rect { let p = self.person(); Rect { x: p.x + p.w + 16.0, w: if self.big() { 210.0 } else { 140.0 }, ..p } }
+    /// The skins page: two columns of cards on the left, the last one is Back.
+    pub fn skin(self, i: usize) -> Rect {
+        let f = self.vw(4.4, 40.0, 70.0); let head = f * 1.1 + self.vh(2.6, 8.0, 26.0); let gap = self.vh(2.4, 9.0, 22.0); let left = self.left().min(self.w * 0.05); let h = ((self.h - head - gap * 3.0 - self.vh(9.0, 30.0, 110.0)) / 4.0).min(190.0); let w = ((self.w * 0.48 - left - gap) / 2.0).min(h * 1.75); let top = (self.h - head - h * 4.0 - gap * 3.0) / 2.0;
+        self.whole(Rect { x: left + (i % 2) as f64 * (w + gap), y: top + head + (i / 2) as f64 * (h + gap), w, h })
+    }
     pub fn corner(self) -> Rect { Rect { x: self.w - 76.0, y: 16.0, w: 60.0, h: 62.0 } }
 }
 
@@ -150,6 +157,26 @@ impl Ui {
     pub fn corner(&self, v: View, icon: Icon, t: Touch) -> Sprite { self.square(v, v.corner(), icon, t) }
     pub fn gear(&self, v: View, t: Touch) -> Sprite { self.square(v, v.gear(), Icon::Sliders, t) }
     pub fn news(&self, v: View, label: &str, t: Touch) -> Sprite { self.block(v, v.news(), Look::Cheese, Icon::Again, label, "", t, false) }
+    pub fn wheel(&self, v: View, name: &str, t: Touch) -> Sprite { self.block(v, v.wheel(), Look::Cheese, Icon::Again, name, "", t, false) }
+    /// The heading of the skins page. Only the left is dimmed, so that the wheel shows.
+    pub fn skins(&self, v: View) -> Sprite { let a = v.skin(0); let f = v.vw(4.4, 40.0, 70.0); let sh = [0.02, 0.04, 0.06, 0.075].map(|k| (k * f, k * f, 0.0, NAVY, 1.0)); let to = v.skin(1); let edge = (to.x + to.w) / v.w; self.draw(v, Self::all(v), &(format!(r#"<defs><linearGradient id="side"><stop offset="0" stop-color="{WASH}" stop-opacity=".78"/><stop offset="{}" stop-color="{WASH}" stop-opacity=".62"/><stop offset="{}" stop-color="{WASH}" stop-opacity="0"/></linearGradient></defs><rect width="{}" height="{}" fill="url(#side)"/>"#, n(edge), n((edge + 0.12).min(1.0)), v.w, v.h) + &self.text(Font::Sign, f, a.x, self.base(Font::Sign, f, a.y - f * 1.1 - v.vh(2.6, 8.0, 26.0), f * 1.1), CLOUD, "", "Skins", &sh))) }
+    /// One wheel: its picture (straight RGBA) with the name below. `on`: the wheel in use.
+    #[allow(clippy::too_many_arguments)]
+    pub fn skin(&self, v: View, i: usize, name: &str, picture: &[u8], size: [u32; 2], on: bool, t: Touch) -> Sprite {
+        let r = v.skin(i); let depth = (r.h * 0.05).round().max(4.0); let sink = match t { Touch::Down => depth - 1.0, Touch::Hover => -2.0, Touch::Idle => 0.0 }; let (x, y, w, h) = (r.x, r.y + sink, r.w, r.h - depth); let foot = r.y + r.h; let round = (h * 0.12).round(); let [_, _, low, side] = if on { Look::Cheese } else { Look::Blue }.colours();
+        let bar = |x: f64, y: f64, w: f64, h: f64, rx: f64, fill: &str, more: &str| format!(r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{}" fill="{fill}" {more}/>"#, n(x), n(y), n(w), n(h), n(rx)); let mut o = String::new(); if on || t == Touch::Hover { o += &bar(x - 6.0, y - 6.0, w + 12.0, foot - y + 12.0, round + 6.0, CLOUD, if on { "" } else { r#"fill-opacity=".5""# }) }
+        o += &(bar(x - 3.0, y - 3.0, w + 6.0, foot - y + 6.0, round + 3.0, NAVY, "") + &bar(x, y, w, foot - y, round, side, "") + &bar(x, y, w, h, round, low, "")); let area = Rect { x: r.x - 9.0, y: r.y - 11.0, w: r.w + 18.0, h: r.h + 20.0 }; let mut s = self.draw(v, area, &o);
+        // the picture fills the card and is cut to its corners
+        let (sw, sh) = (size[0] as f64, size[1] as f64); let e = 2.5; let (px, py, pw, ph, pr) = (x + e, y + e, w - e * 2.0, h - e * 2.0, round - e); let zoom = (pw / sw).max(ph / sh); let texel = |u: i64, v: i64| { let i = ((v.clamp(0, sh as i64 - 1) * size[0] as i64 + u.clamp(0, sw as i64 - 1)) * 4) as usize; [picture[i] as f64, picture[i + 1] as f64, picture[i + 2] as f64] };
+        for (k, c) in s.rgba.chunks_exact_mut(4).enumerate() {
+            let (gx, gy) = (s.x + ((k as u32 % s.px[0]) as f64 + 0.5) / v.scale, s.y + ((k as u32 / s.px[0]) as f64 + 0.5) / v.scale); let (dx, dy) = ((gx - px - pw / 2.0).abs() - pw / 2.0 + pr, (gy - py - ph / 2.0).abs() - ph / 2.0 + pr); let a = (0.5 - (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - pr) * v.scale).clamp(0.0, 1.0); if a == 0.0 { continue }
+            let (u, w) = ((gx - px - pw / 2.0) / zoom + sw / 2.0 - 0.5, (gy - py - ph / 2.0) / zoom + sh / 2.0 - 0.5); let (fu, fw) = (u - u.floor(), w - w.floor()); let q = |a, b| texel(u.floor() as i64 + a, w.floor() as i64 + b); let (p00, p10, p01, p11) = (q(0, 0), q(1, 0), q(0, 1), q(1, 1)); let shade = 1.0 - 0.62 * ((gy - py) / ph - 0.62).clamp(0.0, 0.3) / 0.3;
+            for j in 0..3 { let p = (p00[j] * (1.0 - fu) + p10[j] * fu) * (1.0 - fw) + (p01[j] * (1.0 - fu) + p11[j] * fu) * fw; c[j] = (c[j] as f64 * (1.0 - a) + (p * shade * if t == Touch::Hover { 1.08 } else { 1.0 }).min(255.0) * a) as u8 } c[3] = c[3].max((a * 255.0) as u8)
+        }
+        let f = h * 0.17; let out = format!(r#"stroke="{NAVY}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke""#, n(f * 0.17)); let words = self.draw(v, area, &(self.text(Font::Sign, f, x + h * 0.09, y + h * 0.90, if on { GOLD } else { CLOUD }, &out, name, &[]) + &if on { self.text(Font::Text(600), h * 0.105, x + w - h * 0.09, y + h * 0.895, GOLD, r#"text-anchor="end""#, "In use", &[(0.0, 1.0, 1.0, SHADE, 0.7)]) } else { String::new() }));
+        for (c, q) in s.rgba.chunks_exact_mut(4).zip(words.rgba.chunks_exact(4)) { let a = q[3] as f64 / 255.0; for j in 0..3 { c[j] = (c[j] as f64 * (1.0 - a) + q[j] as f64 * a) as u8 } c[3] = c[3].max(q[3]) } s
+    }
+    pub fn skin_back(&self, v: View, t: Touch) -> Sprite { let r = v.skin(7); let h = (r.h * 0.55).min(72.0); self.block(v, Rect { y: r.y + r.h - h, h, ..r }, Look::Red, Icon::Back, "Back", "", t, false) }
     pub fn person(&self, v: View, name: &str, t: Touch) -> Sprite { self.block(v, v.person(), Look::Blue, Icon::Person, name, "", t, false) }
     fn square(&self, v: View, r: Rect, icon: Icon, t: Touch) -> Sprite {
         let depth = 7.0; let y = r.y + match t { Touch::Down => 5.0, Touch::Hover => -1.0, Touch::Idle => 0.0 }; let h = r.h - depth; let foot = r.y + r.h; let k = 30.0 / 24.0; let at = |dy: f64, c: &str| format!(r#"<g transform="translate({} {}) scale({k})">{}</g>"#, n(r.x + (r.w - 30.0) / 2.0), n(y + (h - 30.0) / 2.0 + dy), icon.art(c)); let [light, face, low, side] = Look::Blue.colours();
