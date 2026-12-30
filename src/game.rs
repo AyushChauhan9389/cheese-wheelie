@@ -32,12 +32,12 @@ impl Game {
         Event::Crash(c) => { self.falls += 1; self.phase = Phase::Fall; self.wait = if c == Crash::Fall { 0.75 } else { 0.95 }; // long enough to laugh, too short to sulk
             self.tumble.start(&self.ride, self.wheel, self.mouse); match c { Crash::Fall => {} Crash::Topple => self.anim.feel(Feel::Topple(physics::sign(self.ride.lean))), _ => self.anim.feel(Feel::Hit) } self.rig.shake = 1.0; self.notices.push(Notice::Wipeout(c)); self.cues.push(if c == Crash::Fall { Cue::Fall } else { Cue::Crash(self.ride.surface) }); self.cues.push(Cue::Squeak(0.8)); self.particles.burst(self.at_wheel(0.1), self.drift(0.4, 1.5), Kind::Crumbs) }
         Event::Hop(m) => { self.anim.feel(Feel::Jump(self.ride.vy)); self.cues.push(Cue::Hop(m)) }
-        Event::Land { impact, mat } => { self.anim.feel(Feel::Land(impact)); let k = (impact / 7.0).min(1.0); self.cues.push(Cue::Land { gain: 0.3 + k, mat }); self.rig.shake = self.rig.shake.max(k * 0.5); if k > 0.35 { self.particles.burst(self.at_wheel(0.03), self.drift(0.3, 0.7), if mat == Mat::Metal { Kind::Sparks } else { Kind::Dust }) } }
+        Event::Land { impact, mat } => { self.anim.feel(Feel::Land(impact)); let k = (impact / 7.0).min(1.0); self.cues.push(Cue::Land { gain: 0.3 + k, mat }); if k > 0.35 { self.particles.burst(self.at_wheel(0.03), self.drift(0.3, 0.7), if mat == Mat::Metal { Kind::Sparks } else { Kind::Dust }) } }
         Event::Bounce => { self.anim.feel(Feel::Jump(self.ride.vy)); self.cues.push(Cue::Bounce); self.particles.burst(self.at_wheel(0.03), self.drift(0.2, 0.9), Kind::Dust) }
         Event::Crack => { self.cues.push(Cue::Crack); self.particles.burst(self.at_wheel(0.02), self.drift(0.2, 0.3), Kind::Dust) }
         Event::Squelch => { self.cues.push(Cue::Squelch(1.0)); self.particles.burst(self.at_wheel(0.02), self.drift(0.2, 0.6), Kind::Crumbs) }
         Event::Boing => { self.cues.push(Cue::Boing); self.rig.shake = self.rig.shake.max(0.5); self.particles.burst(self.at_wheel(0.3), self.drift(0.3, 0.8), Kind::Sparks) }
-        Event::Click => self.cues.push(Cue::Click), Event::Boost => { self.cues.push(Cue::Boost); self.rig.shake = self.rig.shake.max(0.25) } Event::Thrill(k) => { if k == physics::Thrill::Save { self.anim.feel(Feel::Save) } self.cues.push(Cue::Thrill); self.notices.push(Notice::Thrill(k)) }
+        Event::Click => self.cues.push(Cue::Click), Event::Boost => self.cues.push(Cue::Boost), Event::Thrill(k) => { if k == physics::Thrill::Save { self.anim.feel(Feel::Save) } self.cues.push(Cue::Thrill); self.notices.push(Notice::Thrill(k)) }
         Event::Bump => self.cues.push(Cue::Land { gain: 0.5, mat: self.ride.surface }),
         Event::Win => { self.anim.feel(Feel::Cheer); self.phase = Phase::Win; self.win_t = 0.0; self.cut = false; self.cues.push(Cue::Win); if self.best.is_none_or(|b| self.time < b) { self.best = Some(self.time); self.notices.push(Notice::NewBest(self.time)) } }
     } }

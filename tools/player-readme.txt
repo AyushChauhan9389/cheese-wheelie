@@ -13,7 +13,7 @@ W / S ........ roll / brake
 A / D ........ lean left / right
 Space ........ hop
 Shift ........ boost, filled by close calls and clean landings
-R ............ back to the last checkpoint
+R ............ back to the last checkpoint, twice for the start
 P or Esc ..... pause
 M ............ sound on or off
 F11 .......... fullscreen

@@ -314,7 +314,7 @@ impl Board {
     }
     /// The boost under the dial: how full it is, 0 to 1, whether there is enough to begin, and whether it is in use.
     pub fn boost(&self, ui: &Ui, k: f64, ready: bool, on: bool) -> Sprite {
-        let thick = if self.big { 9.0 } else if self.small { 6.0 } else { 7.5 }; let r = self.r + self.band / 2.0 + thick * 0.5 + 5.0; let a = self.half * 0.62; let k = k.clamp(0.0, 1.0); let fill = if on { "#ff7a3d" } else if ready { GOLD } else { "#7f93ab" }; let glow = if on { format!(r##"<path d="{}" stroke="#ffb52e" stroke-opacity=".7" stroke-width="{}" {}/>"##, self.arc(r, -a, -a + 2.0 * a * k.max(0.01)), thick * 1.6, soft(9.0)) } else { String::new() };
+        let thick = if self.big { 9.0 } else if self.small { 6.0 } else { 7.5 }; let r = self.r + self.band / 2.0 + thick * 0.5 + 5.0; let a = self.half * 0.62; let k = k.clamp(0.0, 1.0); let fill = if on { "#ff7a3d" } else if ready { GOLD } else { "#7f93ab" }; let glow = if on { format!(r##"<path d="{}" stroke="#ffb52e" stroke-opacity=".45" stroke-width="{}"/>"##, self.arc(r, -a, -a + 2.0 * a * k.max(0.01)), thick * 1.9) /* no blur: this is redrawn all through a boost */ } else { String::new() };
         let bar = if k > 0.01 { format!(r#"<path d="{0}" stroke="{fill}" stroke-width="{1}"/><path d="{2}" stroke="white" stroke-opacity=".35" stroke-width="{3}"/>"#, self.arc(r, -a, -a + 2.0 * a * k), thick - 2.0, self.arc(r - thick * 0.18, -a, -a + 2.0 * a * k), thick * 0.2) } else { String::new() };
         self.paint(ui, &format!(r##"<g fill="none" stroke-linecap="round"><path d="{0}" stroke="{NAVY}" stroke-width="{1}" stroke-opacity=".92"/><path d="{0}" stroke="#33506f" stroke-width="{2}"/>{glow}{bar}</g>"##, self.arc(r, -a, a), thick + 4.0, thick - 2.0))
     }

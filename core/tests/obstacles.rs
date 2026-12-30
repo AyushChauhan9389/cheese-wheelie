@@ -133,3 +133,11 @@ fn farm(wobble: bool, throttle: f64) -> (Ride, usize) {
 /// How far a spring pad throws the wheel that rolls onto it at this speed.
 fn thrown(v: f64, boost: bool) -> f64 { let mut l = deck(Motion::Still); l.surfaces[0].width = 9.0; let pad = Surface { z: -0.6, motion: Motion::Bounce { up: BOUNCE }, kind: Kind::Box { length: 1.2, heading: 0.0, top: 0.0 }, ..l.surfaces[0] }; l.surfaces = vec![pad, Surface { z: -41.2, kind: Kind::Box { length: 80.0, heading: 0.0, top: 0.0 }, motion: Motion::Still, ..pad }]; let mut r = Ride::new(Arc::new(l)); r.v = v; r.wz = -v; r.boost = 1.0; let from = r.z; let mut up = false; for _ in 0..300 { r.step(1.0 / 120.0, Input { lean: -9.0 * r.lean - 1.3 * r.lean_rate, throttle: 1.0, jump: false, boost }); if !r.grounded { up = true } else if up { break } } assert!(up && r.crash.is_none()); from - r.z }
 #[test] fn a_boost_does_not_carry_further_off_a_pad() { let (plain, fast) = (thrown(4.3, false), thrown(5.6, true)); assert!(fast < plain + 0.3, "{fast:.2} against {plain:.2}") }
+/// A hop must not shake the picture: the camera rises gently, by much less than the wheel, and never jerks.
+#[test] fn the_camera_stays_calm_on_a_hop() {
+    let dt = 1.0 / 120.0; let mut r = Ride::new(Arc::new(deck(Motion::Still))); let mut rig = cheese_core::camera::CameraRig::default(); rig.shot(cheese_core::camera::CHASE, 1e3); rig.snap(&r);
+    let (mut top, mut wheel, mut jerk) = (0f64, 0f64, 0f64); let mut old: Option<(f64, f64)> = None;
+    for i in 0..360 { let lean = (-9.0 * r.lean - 1.3 * r.lean_rate - 2.0 * r.heading).clamp(-1.0, 1.0); r.step(dt, Input { lean, throttle: 0.0, jump: i == 60 || i == 200, boost: false }); r.events.clear(); rig.update(dt, &r, 16.0 / 9.0);
+        let y = rig.pos.y; if i > 50 { top = top.max(y - cheese_core::camera::CHASE.h); wheel = wheel.max(r.y) } let v = old.map_or(0.0, |o| (y - o.0) / dt); if let Some(o) = old && i > 50 { jerk = jerk.max((v - o.1).abs()) } old = Some((y, v)) }
+    assert!(wheel > 0.9 && top < wheel * 0.75, "the wheel rose {wheel}, the camera {top}"); assert!(jerk < 0.4, "its speed jumped by {jerk} m/s in one step");
+}

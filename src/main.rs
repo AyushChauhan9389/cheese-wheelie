@@ -131,7 +131,7 @@ fn run(mut a: NonSendMut<App_>, time: Res<Time<Real>>, keys: Res<ButtonInput<Key
     if let Some(g) = &mut a.game { if a.ready {
         if !a.screens.frozen() && screen != Screen::Loading {
             let begun = std::time::Instant::now();
-            if std::mem::take(&mut a.controls.restart) && matches!(g.phase, Phase::Ride | Phase::Fall) { g.respawn() }
+            let (back, over) = (std::mem::take(&mut a.controls.restart), std::mem::take(&mut a.controls.over)); if matches!(g.phase, Phase::Ride | Phase::Fall) { if over { g.restart() } else if back { g.respawn() } }
             if g.update(dt, a.controls.input(), w / h) { a.controls.jump_used() }
             for n in g.notices.drain(..) { match n { Notice::Thrill(k) => a.screens.announce(match k { Thrill::Close => "Close one!", Thrill::Save => "Nice save!", Thrill::Landing => "Clean landing!" }), Notice::Wipeout(c) => a.screens.wipeout(c), Notice::NewBest(t) => { a.save.set_best(a.map.as_ref(), t); a.save.store() } Notice::Finished { time, best, falls } => { if online::official(a.map.as_ref()) { a.online.send(vec![(online::code_of(a.map.as_ref()), online::millis(time))]) } a.screens.result = screens::Result { time, best, falls }; a.screens.go(Screen::Win) } } }
             if let Some(s) = &mut a.audio { for c in g.cues.drain(..) { s.play(c) } let r = &g.ride; let riding = g.phase == Phase::Ride; s.update(dt, Now { speed: r.v, mat: r.surface, grounded: riding && r.grounded, panic: if riding { r.panic() } else { 0.0 }, lean: r.lean, riding, falling: g.phase == Phase::Fall, wind: g.wind() }) } g.cues.clear();

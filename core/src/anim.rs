@@ -125,7 +125,7 @@ impl Animator {
     }
 
     /// Tells the mouse what just happened, for it to react to over the next moments.
-    pub fn feel(&mut self, f: Feel) { let e = &mut self.e; match f { Feel::Jump(v) => { e.vy0 = v; e.toss = sstep(6.5, 9.0, v); e.sq_v -= 4.2 } Feel::Land(v) => e.sq_v -= (v * 0.36).min(3.2), Feel::Save => { e.save = 1.0; e.sq_v -= 1.5 } Feel::Cheer => e.cheer = 1.0, Feel::Topple(side) => e.topple = side, Feel::Hit => e.hit = 1.0 } }
+    pub fn feel(&mut self, f: Feel) { let e = &mut self.e; match f { Feel::Jump(v) => { e.vy0 = v; e.toss = sstep(6.5, 9.0, v); e.sq_v -= 4.2 } Feel::Land(v) => e.sq_v -= (v * 0.50).min(3.6), Feel::Save => { e.save = 1.0; e.sq_v -= 1.5 } Feel::Cheer => e.cheer = 1.0, Feel::Topple(side) => e.topple = side, Feel::Hit => e.hit = 1.0 } }
     /// Stands calmly again after a cut, as if nothing had happened.
     pub fn settle(&mut self) { self.started = false; self.e = Moves::default() }
     /// Eases everything the moves are made of.
